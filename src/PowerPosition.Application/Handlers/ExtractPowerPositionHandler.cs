@@ -5,7 +5,7 @@ using PowerPosition.Domain.Models;
 
 namespace PowerPosition.Application.Handlers;
 
-public sealed class ExtractPowerPositionHandler
+public class ExtractPowerPositionHandler
 {
     private static readonly TimeZoneInfo LondonTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Europe/London");
 

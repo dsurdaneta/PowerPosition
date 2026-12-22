@@ -3,7 +3,7 @@ using Xunit;
 
 namespace PowerPosition.Infrastructure.Tests;
 
-public sealed class LondonClockTests
+public class LondonClockTests
 {
     [Theory]
     [InlineData(2025, 1, 15, 23, 30, 2025, 1, 15)]
@@ -29,7 +29,7 @@ public sealed class LondonClockTests
         Assert.Equal(DateTimeKind.Unspecified, result.Kind);
     }
 
-    private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    private class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => utcNow;
     }

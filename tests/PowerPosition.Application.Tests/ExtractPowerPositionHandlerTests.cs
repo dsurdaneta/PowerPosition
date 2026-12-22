@@ -9,7 +9,7 @@ using Xunit;
 
 namespace PowerPosition.Application.Tests;
 
-public sealed class ExtractPowerPositionHandlerTests
+public class ExtractPowerPositionHandlerTests
 {
     [Fact]
     public async Task ExecuteAsync_ValidTrades_OrdersStepsAndReturnsLondonTimestampAndCorrelationId()
@@ -263,7 +263,7 @@ public sealed class ExtractPowerPositionHandlerTests
             timeProvider ?? new FixedTimeProvider(new DateTimeOffset(2025, 1, 15, 12, 0, 0, TimeSpan.Zero)),
             logger ?? Substitute.For<ILogger<ExtractPowerPositionHandler>>());
 
-    private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    private class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => utcNow;
     }

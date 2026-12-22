@@ -5,7 +5,7 @@ using PowerPosition.Domain.Models;
 
 namespace PowerPosition.Infrastructure.PowerService;
 
-public sealed class AxpoPowerTradeGateway : IPowerTradeGateway
+public class AxpoPowerTradeGateway : IPowerTradeGateway
 {
     private readonly IPowerService _powerService;
     private readonly ILogger<AxpoPowerTradeGateway> _logger;

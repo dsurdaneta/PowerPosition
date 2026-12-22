@@ -8,7 +8,7 @@ using Xunit;
 
 namespace PowerPosition.IntegrationTests;
 
-public sealed class PowerServiceGatewayTests
+public class PowerServiceGatewayTests
 {
     [Fact]
     public async Task GetTradesAsync_ForwardsDateAndPreservesPeriodNumbersAndVolumes()
@@ -134,7 +134,7 @@ public sealed class PowerServiceGatewayTests
         });
     }
 
-    private sealed class StubPowerService(Func<DateTime, Task<IEnumerable<PowerTrade>>> getTradesAsync) : IPowerService
+    private class StubPowerService(Func<DateTime, Task<IEnumerable<PowerTrade>>> getTradesAsync) : IPowerService
     {
         public List<DateTime> RequestedDates { get; } = [];
 

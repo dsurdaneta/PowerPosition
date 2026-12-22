@@ -4,7 +4,7 @@ using Xunit;
 
 namespace PowerPosition.Domain.Tests;
 
-public sealed class ResultTests
+public class ResultTests
 {
     [Fact]
     public void Success_ReturnsValueWithoutError()

@@ -7,7 +7,7 @@ using PowerPosition.Domain.Models;
 
 namespace PowerPosition.Infrastructure.Csv;
 
-public sealed class CsvPositionWriter : ICsvPositionWriter
+public class CsvPositionWriter : ICsvPositionWriter
 {
     public async Task<string> WriteAsync(
         PowerPositionExtract extract,

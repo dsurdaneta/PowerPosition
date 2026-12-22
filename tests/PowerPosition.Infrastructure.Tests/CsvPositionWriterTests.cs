@@ -5,7 +5,7 @@ using Xunit;
 
 namespace PowerPosition.Infrastructure.Tests;
 
-public sealed class CsvPositionWriterTests : IDisposable
+public class CsvPositionWriterTests : IDisposable
 {
     private readonly string _outputFolder = Path.Combine(Path.GetTempPath(), $"PowerPosition-{Guid.NewGuid():N}");
 
