@@ -134,7 +134,7 @@ public class PowerServiceGatewayTests
         });
     }
 
-    private sealed class StubPowerService(Func<DateTime, Task<IEnumerable<PowerTrade>>> getTradesAsync) : IPowerService
+    private class StubPowerService(Func<DateTime, Task<IEnumerable<PowerTrade>>> getTradesAsync) : IPowerService
     {
         public List<DateTime> RequestedDates { get; } = [];
 

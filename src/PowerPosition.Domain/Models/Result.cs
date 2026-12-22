@@ -1,6 +1,6 @@
 namespace PowerPosition.Domain.Models;
 
-public sealed record Result<TValue, TError>
+public record Result<TValue, TError>
     where TValue : notnull
     where TError : notnull
 {
