@@ -1,5 +1,8 @@
 using System.Reflection;
 using Axpo;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 using PowerPosition.Infrastructure.PowerService;
 using Xunit;
 
@@ -14,7 +17,7 @@ public sealed class PowerServiceGatewayTests
         var trade = PowerTrade.Create(tradeDate, 24);
         Array.Reverse(trade.Periods);
         var service = new StubPowerService(_ => Task.FromResult<IEnumerable<PowerTrade>>([trade]));
-        var gateway = new AxpoPowerTradeGateway(service);
+        var gateway = CreateGateway(service);
 
         var result = await gateway.GetTradesAsync(tradeDate, CancellationToken.None);
 
@@ -31,10 +34,27 @@ public sealed class PowerServiceGatewayTests
     {
         var tradeDate = new DateTime(2015, 4, 1);
         var service = new StubPowerService(_ => Task.FromResult<IEnumerable<PowerTrade>>(null!));
-        var gateway = new AxpoPowerTradeGateway(service);
+        var logger = Substitute.For<ILogger<AxpoPowerTradeGateway>>();
+        var gateway = new AxpoPowerTradeGateway(service, logger);
 
-        await Assert.ThrowsAsync<InvalidDataException>(() =>
+        var exception = await Assert.ThrowsAsync<InvalidDataException>(() =>
             gateway.GetTradesAsync(tradeDate, CancellationToken.None));
+
+        AssertInvalidDataWasLogged(logger, exception);
+    }
+
+    [Fact]
+    public async Task GetTradesAsync_RejectsNullTradeAndLogsInvalidData()
+    {
+        var tradeDate = new DateTime(2015, 4, 1);
+        var service = new StubPowerService(_ => Task.FromResult<IEnumerable<PowerTrade>>([null!]));
+        var logger = Substitute.For<ILogger<AxpoPowerTradeGateway>>();
+        var gateway = new AxpoPowerTradeGateway(service, logger);
+
+        var exception = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            gateway.GetTradesAsync(tradeDate, CancellationToken.None));
+
+        AssertInvalidDataWasLogged(logger, exception);
     }
 
     [Fact]
@@ -46,10 +66,13 @@ public sealed class PowerServiceGatewayTests
         Assert.NotNull(periodsField);
         periodsField.SetValue(trade, null);
         var service = new StubPowerService(_ => Task.FromResult<IEnumerable<PowerTrade>>([trade]));
-        var gateway = new AxpoPowerTradeGateway(service);
+        var logger = Substitute.For<ILogger<AxpoPowerTradeGateway>>();
+        var gateway = new AxpoPowerTradeGateway(service, logger);
 
-        await Assert.ThrowsAsync<InvalidDataException>(() =>
+        var exception = await Assert.ThrowsAsync<InvalidDataException>(() =>
             gateway.GetTradesAsync(tradeDate, CancellationToken.None));
+
+        AssertInvalidDataWasLogged(logger, exception);
     }
 
     [Fact]
@@ -58,7 +81,7 @@ public sealed class PowerServiceGatewayTests
         var tradeDate = new DateTime(2015, 4, 1);
         var providerException = new InvalidOperationException("provider failure");
         var service = new StubPowerService(_ => Task.FromException<IEnumerable<PowerTrade>>(providerException));
-        var gateway = new AxpoPowerTradeGateway(service);
+        var gateway = CreateGateway(service);
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             gateway.GetTradesAsync(tradeDate, CancellationToken.None));
@@ -71,7 +94,7 @@ public sealed class PowerServiceGatewayTests
     public async Task GetTradesAsync_UsesSuppliedPowerServiceForKnownTradeDate()
     {
         var tradeDate = new DateTime(2015, 4, 1, 0, 0, 0, DateTimeKind.Unspecified);
-        var gateway = new AxpoPowerTradeGateway(new PowerService());
+        var gateway = CreateGateway(new PowerService());
 
         var trades = await gateway.GetTradesAsync(tradeDate, CancellationToken.None);
 
@@ -86,12 +109,29 @@ public sealed class PowerServiceGatewayTests
         using var cancellationSource = new CancellationTokenSource();
         cancellationSource.Cancel();
         var service = new StubPowerService(_ => Task.FromResult<IEnumerable<PowerTrade>>([]));
-        var gateway = new AxpoPowerTradeGateway(service);
+        var gateway = CreateGateway(service);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             gateway.GetTradesAsync(new DateTime(2015, 4, 1), cancellationSource.Token));
 
         Assert.Empty(service.RequestedDates);
+    }
+
+    private static AxpoPowerTradeGateway CreateGateway(IPowerService service) =>
+        new(service, NullLogger<AxpoPowerTradeGateway>.Instance);
+
+    private static void AssertInvalidDataWasLogged(
+        ILogger<AxpoPowerTradeGateway> logger,
+        InvalidDataException exception)
+    {
+        Assert.Contains(logger.ReceivedCalls(), call =>
+        {
+            if (call.GetMethodInfo().Name != nameof(ILogger.Log))
+                return false;
+
+            var arguments = call.GetArguments();
+            return arguments[0] is LogLevel.Error && ReferenceEquals(arguments[3], exception);
+        });
     }
 
     private sealed class StubPowerService(Func<DateTime, Task<IEnumerable<PowerTrade>>> getTradesAsync) : IPowerService

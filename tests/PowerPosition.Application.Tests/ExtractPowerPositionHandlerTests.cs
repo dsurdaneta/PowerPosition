@@ -60,7 +60,9 @@ public sealed class ExtractPowerPositionHandlerTests
         var result = await handler.ExecuteAsync(outputFolder, cancellationSource.Token);
 
         calls.ShouldBe(["gateway", "aggregator", "writer"]);
-        var success = Assert.IsType<ExtractPowerPositionResult.Succeeded>(result);
+        result.IsSuccess.ShouldBeTrue();
+        result.Error.ShouldBeNull();
+        var success = result.Value!;
         success.ExtractId.ShouldNotBe(Guid.Empty);
         success.OutputPath.ShouldBe(outputPath);
         await gateway.Received(1).GetTradesAsync(tradeDate, cancellationSource.Token);
@@ -93,7 +95,9 @@ public sealed class ExtractPowerPositionHandlerTests
 
         var result = await handler.ExecuteAsync("./output", CancellationToken.None);
 
-        var failure = Assert.IsType<ExtractPowerPositionResult.Failed>(result);
+        result.IsFailure.ShouldBeTrue();
+        result.Value.ShouldBeNull();
+        var failure = result.Error!;
         failure.FailureKind.ShouldBe(ExtractFailureKind.Provider);
         failure.Exception.ShouldBeSameAs(providerException);
         failure.ExtractId.ShouldNotBe(Guid.Empty);
@@ -121,7 +125,8 @@ public sealed class ExtractPowerPositionHandlerTests
 
         var result = await handler.ExecuteAsync("./output", CancellationToken.None);
 
-        var failure = Assert.IsType<ExtractPowerPositionResult.Failed>(result);
+        result.IsFailure.ShouldBeTrue();
+        var failure = result.Error!;
         failure.FailureKind.ShouldBe(ExtractFailureKind.Data);
         failure.Exception.ShouldBeSameAs(dataException);
         aggregator.DidNotReceive().Aggregate(Arg.Any<IReadOnlyCollection<PowerTradeSnapshot>>());
@@ -146,7 +151,8 @@ public sealed class ExtractPowerPositionHandlerTests
 
         var result = await handler.ExecuteAsync("./output", CancellationToken.None);
 
-        var failure = Assert.IsType<ExtractPowerPositionResult.Failed>(result);
+        result.IsFailure.ShouldBeTrue();
+        var failure = result.Error!;
         failure.FailureKind.ShouldBe(ExtractFailureKind.Data);
         failure.Exception.ShouldBeSameAs(dataException);
         await writer.DidNotReceive().WriteAsync(
@@ -177,7 +183,8 @@ public sealed class ExtractPowerPositionHandlerTests
 
         var result = await handler.ExecuteAsync("./output", CancellationToken.None);
 
-        var failure = Assert.IsType<ExtractPowerPositionResult.Failed>(result);
+        result.IsFailure.ShouldBeTrue();
+        var failure = result.Error!;
         failure.FailureKind.ShouldBe(ExtractFailureKind.Io);
         failure.Exception.ShouldBeSameAs(ioException);
         await writer.Received(1).WriteAsync(
@@ -206,7 +213,8 @@ public sealed class ExtractPowerPositionHandlerTests
 
         var result = await handler.ExecuteAsync("./output", CancellationToken.None);
 
-        var failure = Assert.IsType<ExtractPowerPositionResult.Failed>(result);
+        result.IsFailure.ShouldBeTrue();
+        var failure = result.Error!;
         failure.FailureKind.ShouldBe(ExtractFailureKind.Io);
         failure.Exception.ShouldBeOfType<InvalidOperationException>();
     }

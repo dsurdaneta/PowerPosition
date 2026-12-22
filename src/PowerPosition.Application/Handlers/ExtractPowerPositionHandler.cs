@@ -32,7 +32,7 @@ public sealed class ExtractPowerPositionHandler
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    public async Task<ExtractPowerPositionResult> ExecuteAsync(
+    public async Task<Result<ExtractPowerPositionSuccess, ExtractPowerPositionFailure>> ExecuteAsync(
         string outputFolder,
         CancellationToken cancellationToken)
     {
@@ -80,7 +80,8 @@ public sealed class ExtractPowerPositionHandler
                 outputPath,
                 positions.Count);
 
-            return new ExtractPowerPositionResult.Succeeded(extractId, outputPath);
+            return Result<ExtractPowerPositionSuccess, ExtractPowerPositionFailure>.Success(
+                new ExtractPowerPositionSuccess(extractId, outputPath));
         }
         catch (OperationCanceledException)
         {
@@ -92,23 +93,8 @@ public sealed class ExtractPowerPositionHandler
                 ? ExtractFailureKind.Data
                 : failureKind;
             _logger.LogError(exception, "ExtractFailed {ExtractId} {FailureKind}", extractId, actualFailureKind);
-            return new ExtractPowerPositionResult.Failed(extractId, actualFailureKind, exception);
+            return Result<ExtractPowerPositionSuccess, ExtractPowerPositionFailure>.Failure(
+                new ExtractPowerPositionFailure(extractId, actualFailureKind, exception));
         }
     }
-}
-
-public abstract record ExtractPowerPositionResult(Guid ExtractId)
-{
-    public sealed record Succeeded(Guid ExtractId, string OutputPath) : ExtractPowerPositionResult(ExtractId);
-
-    public sealed record Failed(Guid ExtractId, ExtractFailureKind FailureKind, Exception Exception)
-        : ExtractPowerPositionResult(ExtractId);
-}
-
-public enum ExtractFailureKind
-{
-    Provider,
-    Data,
-    Io,
-    Unexpected
 }

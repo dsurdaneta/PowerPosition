@@ -1,4 +1,5 @@
 using Axpo;
+using Microsoft.Extensions.Logging;
 using PowerPosition.Application.Ports;
 using PowerPosition.Domain.Models;
 
@@ -7,10 +8,14 @@ namespace PowerPosition.Infrastructure.PowerService;
 public sealed class AxpoPowerTradeGateway : IPowerTradeGateway
 {
     private readonly IPowerService _powerService;
+    private readonly ILogger<AxpoPowerTradeGateway> _logger;
 
-    public AxpoPowerTradeGateway(IPowerService powerService)
+    public AxpoPowerTradeGateway(IPowerService powerService, ILogger<AxpoPowerTradeGateway> logger)
     {
-        _powerService = powerService ?? throw new ArgumentNullException(nameof(powerService));
+        ArgumentNullException.ThrowIfNull(powerService);
+        ArgumentNullException.ThrowIfNull(logger);
+        _powerService = powerService;
+        _logger = logger;
     }
 
     public async Task<IReadOnlyCollection<PowerTradeSnapshot>> GetTradesAsync(
@@ -35,7 +40,8 @@ public sealed class AxpoPowerTradeGateway : IPowerTradeGateway
 
         if (serviceTrades is null)
         {
-            throw new InvalidDataException(
+            throw CreateInvalidDataException(
+                tradeDate,
                 $"Power service returned a null trade collection for {tradeDate:yyyy-MM-dd}.");
         }
 
@@ -57,14 +63,16 @@ public sealed class AxpoPowerTradeGateway : IPowerTradeGateway
             var trade = trades[tradeIndex];
             if (trade is null)
             {
-                throw new InvalidDataException(
+                throw CreateInvalidDataException(
+                    tradeDate,
                     $"Power service returned a null trade at index {tradeIndex} for {tradeDate:yyyy-MM-dd}.");
             }
 
             var periods = trade.Periods;
             if (periods is null)
             {
-                throw new InvalidDataException(
+                throw CreateInvalidDataException(
+                    tradeDate,
                     $"Power service returned a null period array for trade at index {tradeIndex} " +
                     $"for {tradeDate:yyyy-MM-dd}.");
             }
@@ -84,4 +92,11 @@ public sealed class AxpoPowerTradeGateway : IPowerTradeGateway
 
     private static InvalidOperationException CreateProviderException(DateTime tradeDate, Exception exception) =>
         new($"Power service failed to retrieve trades for {tradeDate:yyyy-MM-dd}.", exception);
+
+    private InvalidDataException CreateInvalidDataException(DateTime tradeDate, string message)
+    {
+        var exception = new InvalidDataException(message);
+        _logger.LogError(exception, "Power service returned invalid trade data for {TradeDate}.", tradeDate);
+        return exception;
+    }
 }
