@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\PowerPosition.Domain\PowerPosition.Domain.csproj" />
+  </ItemGroup>
+</Project>
