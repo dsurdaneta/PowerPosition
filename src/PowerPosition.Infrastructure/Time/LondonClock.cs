@@ -2,9 +2,11 @@ using PowerPosition.Application.Ports;
 
 namespace PowerPosition.Infrastructure.Time;
 
-public sealed class LondonClock : ILondonClock
+public class LondonClock : ILondonClock
 {
-    private static readonly TimeZoneInfo LondonTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Europe/London");
+    private const string LondonTimeZoneId = "Europe/London";
+    private static readonly TimeZoneInfo LondonTimeZone =
+        TimeZoneInfo.FindSystemTimeZoneById(LondonTimeZoneId);
 
     private readonly TimeProvider _timeProvider;
 

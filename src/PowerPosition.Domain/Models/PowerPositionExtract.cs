@@ -1,5 +1,5 @@
 namespace PowerPosition.Domain.Models;
 
-public sealed record PowerPositionExtract(
+public record PowerPositionExtract(
     DateTimeOffset ExtractTime,
     IReadOnlyList<HourlyPosition> Positions);
