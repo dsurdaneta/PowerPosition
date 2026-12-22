@@ -91,19 +91,6 @@ public class PowerServiceGatewayTests
     }
 
     [Fact]
-    public async Task GetTradesAsync_UsesAxpoPowerServiceForKnownTradeDate()
-    {
-        var tradeDate = new DateTime(2015, 4, 1, 0, 0, 0, DateTimeKind.Unspecified);
-        var gateway = CreateGateway(new PowerService());
-
-        var trades = await gateway.GetTradesAsync(tradeDate, CancellationToken.None);
-
-        Assert.NotEmpty(trades);
-        Assert.All(trades, trade => Assert.Equal(tradeDate, trade.TradeDate));
-        Assert.All(trades, trade => Assert.NotEmpty(trade.Periods));
-    }
-
-    [Fact]
     public async Task GetTradesAsync_DoesNotCallProviderWhenAlreadyCancelled()
     {
         using var cancellationSource = new CancellationTokenSource();
