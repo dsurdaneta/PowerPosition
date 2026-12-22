@@ -1,3 +1,3 @@
 namespace PowerPosition.Application.Handlers;
 
-public record ExtractPowerPositionSuccess(Guid ExtractId, string OutputPath);
+public sealed record ExtractPowerPositionSuccess(Guid ExtractId, string OutputPath);

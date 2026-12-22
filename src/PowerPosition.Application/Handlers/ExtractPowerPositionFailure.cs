@@ -1,6 +1,6 @@
 namespace PowerPosition.Application.Handlers;
 
-public record ExtractPowerPositionFailure(
+public sealed record ExtractPowerPositionFailure(
     Guid ExtractId,
     ExtractFailureKind FailureKind,
     Exception Exception);
