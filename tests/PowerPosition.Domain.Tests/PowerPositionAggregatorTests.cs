@@ -5,7 +5,7 @@ using Xunit;
 
 namespace PowerPosition.Domain.Tests;
 
-public sealed class PowerPositionAggregatorTests
+public class PowerPositionAggregatorTests
 {
     private readonly IPowerPositionAggregator _sut = new PowerPositionAggregator();
 
@@ -54,20 +54,21 @@ public sealed class PowerPositionAggregatorTests
     }
 
     [Fact]
-    public void Aggregate_TradeWithMissingPeriod_ThrowsDataException()
+    public void Aggregate_TradeWithMissingPeriod_LeavesMissingPositionEmpty()
     {
         var periods = CreateCompletePeriods(period => 1)
             .Where(period => period.Period != 12)
             .ToArray();
 
-        var exception = Should.Throw<PowerPositionDataException>(
-            () => _sut.Aggregate(new[] { CreateTrade(periods) }));
+        var result = _sut.Aggregate(new[] { CreateTrade(periods) });
 
-        exception.Message.ShouldContain("missing period 12");
+        result[11].Volume.ShouldBe(0);
+        result[10].Volume.ShouldBe(1);
+        result[12].Volume.ShouldBe(1);
     }
 
     [Fact]
-    public void Aggregate_TradesWithComplementaryMissingPeriods_ThrowsDataException()
+    public void Aggregate_TradesWithComplementaryMissingPeriods_CombinesAvailablePositions()
     {
         var firstTradePeriods = CreateCompletePeriods(_ => 1)
             .Where(period => period.Period != 1)
@@ -76,75 +77,101 @@ public sealed class PowerPositionAggregatorTests
             .Where(period => period.Period != 2)
             .ToArray();
 
-        Should.Throw<PowerPositionDataException>(() => _sut.Aggregate(
+        var result = _sut.Aggregate(
         [
             CreateTrade(firstTradePeriods),
             CreateTrade(secondTradePeriods)
-        ]));
+        ]);
+
+        result[0].Volume.ShouldBe(1);
+        result[1].Volume.ShouldBe(1);
+        result.Skip(2).Select(position => position.Volume)
+            .ShouldBe(Enumerable.Repeat(2d, 22));
     }
 
     [Fact]
-    public void Aggregate_TradeWithDuplicatePeriod_ThrowsDataException()
+    public void Aggregate_TradeWithDuplicatePeriod_SkipsDuplicateAndKeepsOtherPositions()
     {
         var periods = CreateCompletePeriods(period => 1)
             .Append(new PowerPeriodSnapshot(1, 1))
             .ToArray();
 
-        var exception = Should.Throw<PowerPositionDataException>(
-            () => _sut.Aggregate(new[] { CreateTrade(periods) }));
+        var result = _sut.Aggregate(new[] { CreateTrade(periods) });
 
-        exception.Message.ShouldContain("duplicate period 1");
+        result[0].Volume.ShouldBe(1);
+        result[1].Volume.ShouldBe(1);
     }
 
     [Theory]
     [InlineData(0)]
     [InlineData(25)]
-    public void Aggregate_TradeWithUnsupportedPeriod_ThrowsDataException(int unsupportedPeriod)
+    public void Aggregate_TradeWithUnsupportedPeriod_SkipsUnsupportedPeriod(int unsupportedPeriod)
     {
         var periods = CreateCompletePeriods(_ => 1)
             .Append(new PowerPeriodSnapshot(unsupportedPeriod, 1))
             .ToArray();
 
-        Should.Throw<PowerPositionDataException>(
-            () => _sut.Aggregate(new[] { CreateTrade(periods) }));
+        var result = _sut.Aggregate(new[] { CreateTrade(periods) });
+
+        result.Select(position => position.Volume)
+            .ShouldBe(Enumerable.Repeat(1d, 24));
     }
 
     [Fact]
-    public void Aggregate_NullTrades_ThrowsDataException()
+    public void Aggregate_NullTrades_ThrowsArgumentNullException()
     {
-        Should.Throw<PowerPositionDataException>(() => _sut.Aggregate(null!));
+        var exception = Should.Throw<ArgumentNullException>(() => _sut.Aggregate(null!));
+
+        exception.ParamName.ShouldBe("trades");
     }
 
     [Fact]
-    public void Aggregate_EmptyTrades_ThrowsDataException()
+    public void Aggregate_EmptyTrades_ThrowsArgumentException()
     {
-        Should.Throw<PowerPositionDataException>(
+        var exception = Should.Throw<ArgumentException>(
             () => _sut.Aggregate(Array.Empty<PowerTradeSnapshot>()));
+
+        exception.ParamName.ShouldBe("trades");
     }
 
     [Fact]
-    public void Aggregate_NullTrade_ThrowsDataException()
+    public void Aggregate_NullTrade_SkipsNullTradeAndProcessesRemainingTrades()
     {
-        Should.Throw<PowerPositionDataException>(
-            () => _sut.Aggregate(new PowerTradeSnapshot[] { null! }));
+        var result = _sut.Aggregate(
+        [
+            null!,
+            CreateTrade(CreateCompletePeriods(_ => 2))
+        ]);
+
+        result.Select(position => position.Volume)
+            .ShouldBe(Enumerable.Repeat(2d, 24));
     }
 
     [Fact]
-    public void Aggregate_NullPeriods_ThrowsDataException()
+    public void Aggregate_NullPeriods_SkipsTradeAndProcessesRemainingTrades()
     {
         var trade = new PowerTradeSnapshot(new DateTime(2025, 1, 15), null!);
 
-        Should.Throw<PowerPositionDataException>(() => _sut.Aggregate(new[] { trade }));
+        var result = _sut.Aggregate(
+        [
+            trade,
+            CreateTrade(CreateCompletePeriods(_ => 2))
+        ]);
+
+        result.Select(position => position.Volume)
+            .ShouldBe(Enumerable.Repeat(2d, 24));
     }
 
     [Fact]
-    public void Aggregate_NullPeriod_ThrowsDataException()
+    public void Aggregate_NullPeriod_SkipsNullPeriodAndProcessesRemainingPeriods()
     {
         var periods = CreateCompletePeriods(_ => 1).ToArray();
         periods[0] = null!;
 
-        Should.Throw<PowerPositionDataException>(
-            () => _sut.Aggregate(new[] { CreateTrade(periods) }));
+        var result = _sut.Aggregate(new[] { CreateTrade(periods) });
+
+        result[0].Volume.ShouldBe(0);
+        result[1].Volume.ShouldBe(1);
     }
 
     [Fact]

@@ -2,65 +2,43 @@ using PowerPosition.Domain.Models;
 
 namespace PowerPosition.Domain.Aggregation;
 
-public sealed class PowerPositionAggregator : IPowerPositionAggregator
+public class PowerPositionAggregator : IPowerPositionAggregator
 {
-    private static readonly string[] LocalTimeLabels =
-    [
-        "23:00", "00:00", "01:00", "02:00", "03:00", "04:00",
-        "05:00", "06:00", "07:00", "08:00", "09:00", "10:00",
-        "11:00", "12:00", "13:00", "14:00", "15:00", "16:00",
-        "17:00", "18:00", "19:00", "20:00", "21:00", "22:00"
-    ];
-
     public IReadOnlyList<HourlyPosition> Aggregate(
         IReadOnlyCollection<PowerTradeSnapshot> trades)
     {
-        if (trades is null)
-        {
-            throw new PowerPositionDataException("Trade data cannot be null.");
-        }
+        ArgumentNullException.ThrowIfNull(trades);
 
         if (trades.Count == 0)
-        {
-            throw new PowerPositionDataException("At least one trade is required.");
-        }
+            throw new ArgumentOutOfRangeException(nameof(trades), "At least one trade is required.");
 
-        var volumesByPeriod = new double[LocalTimeLabels.Length];
+        var localTimeLabels = PowerPositionTimeLabels.LocalTimeLabels;
+        var volumesByPeriod = new double[localTimeLabels.Count];
         var tradeIndex = 0;
 
         foreach (var trade in trades)
         {
-            if (trade is null)
-            {
-                throw new PowerPositionDataException($"Trade at index {tradeIndex} cannot be null.");
-            }
+            ArgumentNullException.ThrowIfNull(trade);
 
-            if (trade.Periods is null)
-            {
-                throw new PowerPositionDataException($"Trade at index {tradeIndex} has no period data.");
-            }
+            ArgumentNullException.ThrowIfNull(trade.Periods);
 
-            var periodsSeen = new bool[LocalTimeLabels.Length];
+            var periodsSeen = new bool[localTimeLabels.Count];
 
             foreach (var period in trade.Periods)
             {
-                if (period is null)
-                {
-                    throw new PowerPositionDataException($"Trade at index {tradeIndex} contains a null period.");
-                }
+                ArgumentNullException.ThrowIfNull(period);
 
-                if (period.Period < 1 || period.Period > LocalTimeLabels.Length)
-                {
-                    throw new PowerPositionDataException(
-                        $"Trade at index {tradeIndex} contains unsupported period {period.Period}; expected 1 through {LocalTimeLabels.Length}.");
-                }
+                if (period.Period < 1 || period.Period > localTimeLabels.Count)
+                    throw new ArgumentOutOfRangeException(
+                        nameof(period.Period),
+                        period.Period,
+                        $"Trade at index {tradeIndex} contains an unsupported period; expected 1 through {localTimeLabels.Count}.");
 
                 var periodIndex = period.Period - 1;
                 if (periodsSeen[periodIndex])
-                {
-                    throw new PowerPositionDataException(
-                        $"Trade at index {tradeIndex} contains duplicate period {period.Period}.");
-                }
+                    throw new ArgumentException(
+                        $"Trade at index {tradeIndex} contains duplicate period {period.Period}.",
+                        nameof(trades));
 
                 periodsSeen[periodIndex] = true;
                 volumesByPeriod[periodIndex] += period.Volume;
@@ -68,20 +46,19 @@ public sealed class PowerPositionAggregator : IPowerPositionAggregator
 
             var missingPeriod = Array.FindIndex(periodsSeen, seen => !seen);
             if (missingPeriod >= 0)
-            {
-                throw new PowerPositionDataException(
-                    $"Trade at index {tradeIndex} is missing period {missingPeriod + 1}.");
-            }
+                throw new ArgumentException(
+                    $"Trade at index {tradeIndex} is missing period {missingPeriod + 1}.",
+                    nameof(trades));
 
             tradeIndex++;
         }
 
-        var positions = new HourlyPosition[LocalTimeLabels.Length];
+        var positions = new HourlyPosition[localTimeLabels.Count];
         for (var periodIndex = 0; periodIndex < positions.Length; periodIndex++)
         {
             positions[periodIndex] = new HourlyPosition(
                 periodIndex + 1,
-                LocalTimeLabels[periodIndex],
+                localTimeLabels[periodIndex],
                 volumesByPeriod[periodIndex]);
         }
 

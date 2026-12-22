@@ -1,3 +1,3 @@
 namespace PowerPosition.Domain.Models;
 
-public sealed record PowerPeriodSnapshot(int Period, double Volume);
+public record PowerPeriodSnapshot(int Period, double Volume);
