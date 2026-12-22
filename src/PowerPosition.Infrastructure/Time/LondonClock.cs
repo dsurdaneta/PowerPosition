@@ -4,7 +4,9 @@ namespace PowerPosition.Infrastructure.Time;
 
 public class LondonClock : ILondonClock
 {
-    private static readonly TimeZoneInfo LondonTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Europe/London");
+    private const string LondonTimeZoneId = "Europe/London";
+    private static readonly TimeZoneInfo LondonTimeZone =
+        TimeZoneInfo.FindSystemTimeZoneById(LondonTimeZoneId);
 
     private readonly TimeProvider _timeProvider;
 

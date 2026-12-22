@@ -7,6 +7,8 @@ namespace PowerPosition.Infrastructure.PowerService;
 
 public class AxpoPowerTradeGateway : IPowerTradeGateway
 {
+    private const string TradeDateFormat = "yyyy-MM-dd";
+
     private readonly IPowerService _powerService;
     private readonly ILogger<AxpoPowerTradeGateway> _logger;
 
@@ -42,7 +44,7 @@ public class AxpoPowerTradeGateway : IPowerTradeGateway
         {
             throw CreateInvalidDataException(
                 tradeDate,
-                $"Power service returned a null trade collection for {tradeDate:yyyy-MM-dd}.");
+                $"Power service returned a null trade collection for {tradeDate.ToString(TradeDateFormat)}.");
         }
 
         PowerTrade[] trades;
@@ -65,7 +67,8 @@ public class AxpoPowerTradeGateway : IPowerTradeGateway
             {
                 throw CreateInvalidDataException(
                     tradeDate,
-                    $"Power service returned a null trade at index {tradeIndex} for {tradeDate:yyyy-MM-dd}.");
+                    $"Power service returned a null trade at index {tradeIndex} " +
+                    $"for {tradeDate.ToString(TradeDateFormat)}.");
             }
 
             var periods = trade.Periods;
@@ -74,7 +77,7 @@ public class AxpoPowerTradeGateway : IPowerTradeGateway
                 throw CreateInvalidDataException(
                     tradeDate,
                     $"Power service returned a null period array for trade at index {tradeIndex} " +
-                    $"for {tradeDate:yyyy-MM-dd}.");
+                    $"for {tradeDate.ToString(TradeDateFormat)}.");
             }
 
             var periodSnapshots = new PowerPeriodSnapshot[periods.Length];
@@ -91,7 +94,7 @@ public class AxpoPowerTradeGateway : IPowerTradeGateway
     }
 
     private static InvalidOperationException CreateProviderException(DateTime tradeDate, Exception exception) =>
-        new($"Power service failed to retrieve trades for {tradeDate:yyyy-MM-dd}.", exception);
+        new($"Power service failed to retrieve trades for {tradeDate.ToString(TradeDateFormat)}.", exception);
 
     private InvalidDataException CreateInvalidDataException(DateTime tradeDate, string message)
     {

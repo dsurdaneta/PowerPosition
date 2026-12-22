@@ -1,4 +1,5 @@
 using System.Globalization;
+using Microsoft.Extensions.Configuration;
 using PowerPosition.Domain.Models;
 using PowerPosition.Infrastructure.Csv;
 using Xunit;
@@ -41,6 +42,23 @@ public class CsvPositionWriterTests : IDisposable
         await new CsvPositionWriter().WriteAsync(CreateExtract(CreatePositions()), _outputFolder, CancellationToken.None);
 
         Assert.Equal(CreateExpectedLines(), await File.ReadAllLinesAsync(path));
+    }
+
+    [Fact]
+    public async Task RejectsNonPositiveConfiguredBufferSizeAsync()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["CsvPositionWriter:BufferSize"] = "0"
+            })
+            .Build();
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            new CsvPositionWriter(configuration).WriteAsync(
+                CreateExtract(CreatePositions()),
+                _outputFolder,
+                CancellationToken.None));
     }
 
     [Fact]

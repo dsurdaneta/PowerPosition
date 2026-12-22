@@ -7,7 +7,9 @@ namespace PowerPosition.Application.Handlers;
 
 public class ExtractPowerPositionHandler
 {
-    private static readonly TimeZoneInfo LondonTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Europe/London");
+    private const string LondonTimeZoneId = "Europe/London";
+    private const string ExtractIdLogPropertyName = "ExtractId";
+    private static readonly TimeZoneInfo LondonTimeZone = TimeZoneInfo.FindSystemTimeZoneById(LondonTimeZoneId);
 
     private readonly ILondonClock _londonClock;
     private readonly IPowerTradeGateway _powerTradeGateway;
@@ -37,7 +39,8 @@ public class ExtractPowerPositionHandler
         CancellationToken cancellationToken)
     {
         var extractId = Guid.NewGuid();
-        using var scope = _logger.BeginScope(new Dictionary<string, object?> { ["ExtractId"] = extractId });
+        using var scope = _logger.BeginScope(
+            new Dictionary<string, object?> { [ExtractIdLogPropertyName] = extractId });
         var failureKind = ExtractFailureKind.Unexpected;
 
         try

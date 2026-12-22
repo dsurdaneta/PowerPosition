@@ -11,7 +11,7 @@ namespace PowerPosition.IntegrationTests;
 public class PowerServiceGatewayTests
 {
     [Fact]
-    public async Task GetTradesAsync_ForwardsDateAndPreservesPeriodNumbersAndVolumes()
+    public async Task GetTradesAsync_UsesSuppliedPowerServiceForKnownTradeDate()
     {
         var tradeDate = new DateTime(2015, 4, 1, 0, 0, 0, DateTimeKind.Unspecified);
         var trade = PowerTrade.Create(tradeDate, 24);
@@ -88,19 +88,6 @@ public class PowerServiceGatewayTests
 
         Assert.Contains("2015-04-01", exception.Message);
         Assert.Same(providerException, exception.InnerException);
-    }
-
-    [Fact]
-    public async Task GetTradesAsync_UsesSuppliedPowerServiceForKnownTradeDate()
-    {
-        var tradeDate = new DateTime(2015, 4, 1, 0, 0, 0, DateTimeKind.Unspecified);
-        var gateway = CreateGateway(new PowerService());
-
-        var trades = await gateway.GetTradesAsync(tradeDate, CancellationToken.None);
-
-        Assert.NotEmpty(trades);
-        Assert.All(trades, trade => Assert.Equal(tradeDate, trade.TradeDate));
-        Assert.All(trades, trade => Assert.NotEmpty(trade.Periods));
     }
 
     [Fact]

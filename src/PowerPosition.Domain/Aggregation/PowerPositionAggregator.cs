@@ -6,6 +6,8 @@ namespace PowerPosition.Domain.Aggregation;
 
 public class PowerPositionAggregator(ILogger<PowerPositionAggregator> logger) : IPowerPositionAggregator
 {
+    private const int FirstPeriodNumber = 1;
+
     public IReadOnlyList<HourlyPosition> Aggregate(
         IReadOnlyCollection<PowerTradeSnapshot> trades)
     {
@@ -48,7 +50,8 @@ public class PowerPositionAggregator(ILogger<PowerPositionAggregator> logger) : 
                 continue;
             }
 
-            if (period.Period < 1 || period.Period > localTimeLabels.Count)
+            if (period.Period < FirstPeriodNumber ||
+                period.Period > localTimeLabels.Count)
             {
                 logger.LogError(
                     "Skipping unsupported period {Period} in trade at index {TradeIndex}; expected 1 through {PeriodCount}.",
@@ -58,7 +61,7 @@ public class PowerPositionAggregator(ILogger<PowerPositionAggregator> logger) : 
                 continue;
             }
 
-            var periodIndex = period.Period - 1;
+            var periodIndex = period.Period - FirstPeriodNumber;
             if (periodsSeenByTrade[tradeIndex][periodIndex])
             {
                 logger.LogError(
@@ -77,7 +80,8 @@ public class PowerPositionAggregator(ILogger<PowerPositionAggregator> logger) : 
                 ? Enumerable.Empty<(int TradeIndex, int Period)>()
                 : Enumerable.Range(0, periodsSeen.Length)
                     .Where(periodIndex => !periodsSeen[periodIndex])
-                    .Select(periodIndex => (TradeIndex: tradeIndex, Period: periodIndex + 1)));
+                    .Select(periodIndex =>
+                        (TradeIndex: tradeIndex, Period: periodIndex + FirstPeriodNumber)));
 
         foreach (var missingPeriod in missingPeriods)
         {
@@ -91,7 +95,7 @@ public class PowerPositionAggregator(ILogger<PowerPositionAggregator> logger) : 
         for (var periodIndex = 0; periodIndex < positions.Length; periodIndex++)
         {
             positions[periodIndex] = new HourlyPosition(
-                periodIndex + 1,
+                periodIndex + FirstPeriodNumber,
                 localTimeLabels[periodIndex],
                 volumesByPeriod[periodIndex]);
         }
