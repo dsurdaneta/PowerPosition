@@ -1,8 +1,10 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using PowerPosition.Domain.Models;
 
 namespace PowerPosition.Domain.Aggregation;
 
-public class PowerPositionAggregator : IPowerPositionAggregator
+public class PowerPositionAggregator(ILogger<PowerPositionAggregator> logger) : IPowerPositionAggregator
 {
     public IReadOnlyList<HourlyPosition> Aggregate(
         IReadOnlyCollection<PowerTradeSnapshot> trades)
@@ -14,43 +16,75 @@ public class PowerPositionAggregator : IPowerPositionAggregator
 
         var localTimeLabels = PowerPositionTimeLabels.LocalTimeLabels;
         var volumesByPeriod = new double[localTimeLabels.Count];
-        var tradeIndex = 0;
+        var periodsSeenByTrade = new bool[trades.Count][];
 
-        foreach (var trade in trades)
+        var tradePeriods = trades.SelectMany((trade, tradeIndex) =>
         {
-            ArgumentNullException.ThrowIfNull(trade);
-
-            ArgumentNullException.ThrowIfNull(trade.Periods);
-
-            var periodsSeen = new bool[localTimeLabels.Count];
-
-            foreach (var period in trade.Periods)
+            if (trade is null)
             {
-                ArgumentNullException.ThrowIfNull(period);
-
-                if (period.Period < 1 || period.Period > localTimeLabels.Count)
-                    throw new ArgumentOutOfRangeException(
-                        nameof(period.Period),
-                        period.Period,
-                        $"Trade at index {tradeIndex} contains an unsupported period; expected 1 through {localTimeLabels.Count}.");
-
-                var periodIndex = period.Period - 1;
-                if (periodsSeen[periodIndex])
-                    throw new ArgumentException(
-                        $"Trade at index {tradeIndex} contains duplicate period {period.Period}.",
-                        nameof(trades));
-
-                periodsSeen[periodIndex] = true;
-                volumesByPeriod[periodIndex] += period.Volume;
+                logger.LogError("Skipping null trade at index {TradeIndex}.", tradeIndex);
+                return Enumerable.Empty<(int TradeIndex, PowerPeriodSnapshot? Period)>();
             }
 
-            var missingPeriod = Array.FindIndex(periodsSeen, seen => !seen);
-            if (missingPeriod >= 0)
-                throw new ArgumentException(
-                    $"Trade at index {tradeIndex} is missing period {missingPeriod + 1}.",
-                    nameof(trades));
+            if (trade.Periods is null)
+            {
+                logger.LogError(
+                    "Skipping trade at index {TradeIndex} because its period collection is null.",
+                    tradeIndex);
+                return Enumerable.Empty<(int TradeIndex, PowerPeriodSnapshot? Period)>();
+            }
 
-            tradeIndex++;
+            periodsSeenByTrade[tradeIndex] = new bool[localTimeLabels.Count];
+
+            return trade.Periods.Select(period =>
+                (TradeIndex: tradeIndex, Period: (PowerPeriodSnapshot?)period));
+        });
+
+        foreach (var (tradeIndex, period) in tradePeriods)
+        {
+            if (period is null)
+            {
+                logger.LogError("Skipping null period in trade at index {TradeIndex}.", tradeIndex);
+                continue;
+            }
+
+            if (period.Period < 1 || period.Period > localTimeLabels.Count)
+            {
+                logger.LogError(
+                    "Skipping unsupported period {Period} in trade at index {TradeIndex}; expected 1 through {PeriodCount}.",
+                    period.Period,
+                    tradeIndex,
+                    localTimeLabels.Count);
+                continue;
+            }
+
+            var periodIndex = period.Period - 1;
+            if (periodsSeenByTrade[tradeIndex][periodIndex])
+            {
+                logger.LogError(
+                    "Skipping duplicate period {Period} in trade at index {TradeIndex}.",
+                    period.Period,
+                    tradeIndex);
+                continue;
+            }
+
+            periodsSeenByTrade[tradeIndex][periodIndex] = true;
+            volumesByPeriod[periodIndex] += period.Volume;
+        }
+
+        var missingPeriods = periodsSeenByTrade.SelectMany((periodsSeen, tradeIndex) =>
+            periodsSeen is null
+                ? Enumerable.Empty<(int TradeIndex, int Period)>()
+                : Enumerable.Range(0, periodsSeen.Length)
+                    .Where(periodIndex => !periodsSeen[periodIndex])
+                    .Select(periodIndex => (TradeIndex: tradeIndex, Period: periodIndex + 1)));
+
+        foreach (var missingPeriod in missingPeriods)
+        {
+            logger.LogError(
+                "Trade at index {TradeIndex} is missing period {Period}.",
+                missingPeriod.TradeIndex,
+                missingPeriod.Period);
         }
 
         var positions = new HourlyPosition[localTimeLabels.Count];

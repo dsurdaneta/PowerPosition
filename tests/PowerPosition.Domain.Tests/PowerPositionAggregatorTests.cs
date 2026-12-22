@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using NSubstitute;
 using PowerPosition.Domain.Aggregation;
 using PowerPosition.Domain.Models;
 using Shouldly;
@@ -7,7 +9,14 @@ namespace PowerPosition.Domain.Tests;
 
 public class PowerPositionAggregatorTests
 {
-    private readonly IPowerPositionAggregator _sut = new PowerPositionAggregator();
+    private readonly ILogger<PowerPositionAggregator> _logger =
+        Substitute.For<ILogger<PowerPositionAggregator>>();
+    private readonly IPowerPositionAggregator _sut;
+
+    public PowerPositionAggregatorTests()
+    {
+        _sut = new PowerPositionAggregator(_logger);
+    }
 
     [Fact]
     public void Aggregate_ReadmeExample_ReturnsExpectedVolumes()
@@ -65,6 +74,7 @@ public class PowerPositionAggregatorTests
         result[11].Volume.ShouldBe(0);
         result[10].Volume.ShouldBe(1);
         result[12].Volume.ShouldBe(1);
+        ShouldContainErrorLog(_logger, "Trade at index 0 is missing period 12.");
     }
 
     [Fact]
@@ -100,6 +110,7 @@ public class PowerPositionAggregatorTests
 
         result[0].Volume.ShouldBe(1);
         result[1].Volume.ShouldBe(1);
+        ShouldContainErrorLog(_logger, "Skipping duplicate period 1 in trade at index 0.");
     }
 
     [Theory]
@@ -115,6 +126,9 @@ public class PowerPositionAggregatorTests
 
         result.Select(position => position.Volume)
             .ShouldBe(Enumerable.Repeat(1d, 24));
+        ShouldContainErrorLog(
+            _logger,
+            $"Skipping unsupported period {unsupportedPeriod} in trade at index 0; expected 1 through 24.");
     }
 
     [Fact]
@@ -145,6 +159,7 @@ public class PowerPositionAggregatorTests
 
         result.Select(position => position.Volume)
             .ShouldBe(Enumerable.Repeat(2d, 24));
+        ShouldContainErrorLog(_logger, "Skipping null trade at index 0.");
     }
 
     [Fact]
@@ -160,6 +175,9 @@ public class PowerPositionAggregatorTests
 
         result.Select(position => position.Volume)
             .ShouldBe(Enumerable.Repeat(2d, 24));
+        ShouldContainErrorLog(
+            _logger,
+            "Skipping trade at index 0 because its period collection is null.");
     }
 
     [Fact]
@@ -172,6 +190,7 @@ public class PowerPositionAggregatorTests
 
         result[0].Volume.ShouldBe(0);
         result[1].Volume.ShouldBe(1);
+        ShouldContainErrorLog(_logger, "Skipping null period in trade at index 0.");
     }
 
     [Fact]
@@ -192,4 +211,21 @@ public class PowerPositionAggregatorTests
         Enumerable.Range(1, 24)
             .Select(period => new PowerPeriodSnapshot(period, volume(period)))
             .ToArray();
+
+    private static void ShouldContainErrorLog(
+        ILogger<PowerPositionAggregator> logger,
+        string expectedMessage)
+    {
+        logger.ReceivedCalls()
+            .Any(call =>
+            {
+                if (call.GetMethodInfo().Name != nameof(ILogger.Log))
+                    return false;
+
+                var arguments = call.GetArguments();
+                return arguments[0] is LogLevel.Error &&
+                       string.Equals(arguments[2]?.ToString(), expectedMessage, StringComparison.Ordinal);
+            })
+            .ShouldBeTrue();
+    }
 }

@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using NSubstitute;
 using PowerPosition.Domain.Aggregation;
 using PowerPosition.Domain.Models;
 using Shouldly;
@@ -7,7 +9,8 @@ namespace PowerPosition.Domain.Tests;
 
 public class DstPeriodMappingTests
 {
-    private readonly IPowerPositionAggregator _sut = new PowerPositionAggregator();
+    private readonly IPowerPositionAggregator _sut = new PowerPositionAggregator(
+        Substitute.For<ILogger<PowerPositionAggregator>>());
 
     [Theory]
     [InlineData(2025, 1, 15)]
