@@ -2,7 +2,10 @@ using System.Globalization;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+using NSubstitute;
 using PowerPosition.Application.Observability;
+using PowerPosition.Domain.Aggregation;
 using PowerPosition.Domain.Models;
 using PowerPosition.Infrastructure.Csv;
 using PowerPosition.Infrastructure.Observability;
@@ -35,6 +38,63 @@ public class CsvPositionWriterTests : IDisposable
         {
             CultureInfo.CurrentCulture = previousCulture;
         }
+    }
+
+    [Fact]
+    public async Task WritesReadmeExampleAsCompleteCsvAsync()
+    {
+        var logger = Substitute.For<ILogger<PowerPositionAggregator>>();
+        var aggregator = new PowerPositionAggregator(logger);
+        var trades = new[]
+        {
+            new PowerTradeSnapshot(
+                new DateTime(2015, 4, 1),
+                Enumerable.Range(1, 24)
+                    .Select(period => new PowerPeriodSnapshot(period, 100))
+                    .ToArray()),
+            new PowerTradeSnapshot(
+                new DateTime(2015, 4, 1),
+                Enumerable.Range(1, 24)
+                    .Select(period => new PowerPeriodSnapshot(period, period <= 11 ? 50 : -20))
+                    .ToArray())
+        };
+        var extract = new PowerPositionExtract(
+            new DateTimeOffset(2015, 4, 1, 18, 37, 0, TimeSpan.Zero),
+            aggregator.Aggregate(trades));
+
+        var path = await new CsvPositionWriter().WriteAsync(extract, _outputFolder, CancellationToken.None);
+
+        Assert.Equal(Path.Combine(_outputFolder, "PowerPosition_20150401_1837.csv"), path);
+        Assert.Equal(
+            new[]
+            {
+                "Local Time,Volume",
+                "23:00,150",
+                "00:00,150",
+                "01:00,150",
+                "02:00,150",
+                "03:00,150",
+                "04:00,150",
+                "05:00,150",
+                "06:00,150",
+                "07:00,150",
+                "08:00,150",
+                "09:00,150",
+                "10:00,80",
+                "11:00,80",
+                "12:00,80",
+                "13:00,80",
+                "14:00,80",
+                "15:00,80",
+                "16:00,80",
+                "17:00,80",
+                "18:00,80",
+                "19:00,80",
+                "20:00,80",
+                "21:00,80",
+                "22:00,80"
+            },
+            await File.ReadAllLinesAsync(path));
     }
 
     [Fact]

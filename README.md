@@ -2,6 +2,8 @@
 
 ## Implementation documentation
 
+- [Architecture](docs/architecture.md) - component diagram and extract flow
+- [Operations and acceptance](docs/operations-and-acceptance.md) - build, run, configuration, troubleshooting, and acceptance checks
 - [Container image usage](docs/container-support.md) - build and run with Docker or Podman
 - [Container smoke test](docs/container-testing.md) - configure and run the container integration test
 - [Performance benchmarks](docs/performance-benchmarks.md) - run the BenchmarkDotNet suite and review its reports
