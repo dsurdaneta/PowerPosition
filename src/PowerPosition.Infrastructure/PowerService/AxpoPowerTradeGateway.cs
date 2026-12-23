@@ -1,5 +1,8 @@
 using Axpo;
 using Microsoft.Extensions.Logging;
+using Polly;
+using Polly.Registry;
+using Polly.Timeout;
 using PowerPosition.Application.Ports;
 using PowerPosition.Domain.Models;
 
@@ -7,17 +10,21 @@ namespace PowerPosition.Infrastructure.PowerService;
 
 public class AxpoPowerTradeGateway : IPowerTradeGateway
 {
-    private const string TradeDateFormat = "yyyy-MM-dd";
-
     private readonly IPowerService _powerService;
     private readonly ILogger<AxpoPowerTradeGateway> _logger;
+    private readonly ResiliencePipeline _resiliencePipeline;
 
-    public AxpoPowerTradeGateway(IPowerService powerService, ILogger<AxpoPowerTradeGateway> logger)
+    public AxpoPowerTradeGateway(
+        IPowerService powerService,
+        ILogger<AxpoPowerTradeGateway> logger,
+        ResiliencePipelineProvider<string> resiliencePipelineProvider)
     {
         ArgumentNullException.ThrowIfNull(powerService);
         ArgumentNullException.ThrowIfNull(logger);
+        ArgumentNullException.ThrowIfNull(resiliencePipelineProvider);
         _powerService = powerService;
         _logger = logger;
+        _resiliencePipeline = resiliencePipelineProvider.GetPipeline(PowerTradeGatewayDefaults.ResiliencePipelineName);
     }
 
     public async Task<IReadOnlyCollection<PowerTradeSnapshot>> GetTradesAsync(
@@ -26,10 +33,61 @@ public class AxpoPowerTradeGateway : IPowerTradeGateway
     {
         cancellationToken.ThrowIfCancellationRequested();
 
+        var attempt = 0;
+        try
+        {
+            var trades = await _resiliencePipeline.ExecuteAsync(
+                    async attemptCancellationToken =>
+                    {
+                        attempt++;
+                        _logger.LogInformation(
+                            "Power service attempt {Attempt} for {TradeDate}.",
+                            attempt,
+                            tradeDate);
+
+                        return await GetTradesForAttemptAsync(tradeDate, attemptCancellationToken).ConfigureAwait(false);
+                    },
+                    cancellationToken)
+                .ConfigureAwait(false);
+
+            _logger.LogInformation(
+                "Power service returned {TradeCount} trades for {TradeDate}.",
+                trades.Count,
+                tradeDate);
+            return trades;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (TimeoutRejectedException exception)
+        {
+            var timeoutException = new InvalidOperationException(
+                $"Power service timed out retrieving trades for {tradeDate.ToString(PowerTradeGatewayDefaults.TradeDateFormat)}.",
+                exception);
+            LogProviderFailure(tradeDate, attempt, timeoutException);
+            throw timeoutException;
+        }
+        catch (Exception exception)
+        {
+            LogProviderFailure(tradeDate, attempt, exception);
+            throw;
+        }
+    }
+
+    private async Task<IReadOnlyCollection<PowerTradeSnapshot>> GetTradesForAttemptAsync(
+        DateTime tradeDate,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
         IEnumerable<PowerTrade>? serviceTrades;
         try
         {
-            serviceTrades = await _powerService.GetTradesAsync(tradeDate).ConfigureAwait(false);
+            serviceTrades = await _powerService
+                .GetTradesAsync(tradeDate)
+                .WaitAsync(cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -44,7 +102,7 @@ public class AxpoPowerTradeGateway : IPowerTradeGateway
         {
             throw CreateInvalidDataException(
                 tradeDate,
-                $"Power service returned a null trade collection for {tradeDate.ToString(TradeDateFormat)}.");
+                $"Power service returned a null trade collection for {tradeDate.ToString(PowerTradeGatewayDefaults.TradeDateFormat)}.");
         }
 
         PowerTrade[] trades;
@@ -68,7 +126,7 @@ public class AxpoPowerTradeGateway : IPowerTradeGateway
                 throw CreateInvalidDataException(
                     tradeDate,
                     $"Power service returned a null trade at index {tradeIndex} " +
-                    $"for {tradeDate.ToString(TradeDateFormat)}.");
+                    $"for {tradeDate.ToString(PowerTradeGatewayDefaults.TradeDateFormat)}.");
             }
 
             var periods = trade.Periods;
@@ -77,7 +135,7 @@ public class AxpoPowerTradeGateway : IPowerTradeGateway
                 throw CreateInvalidDataException(
                     tradeDate,
                     $"Power service returned a null period array for trade at index {tradeIndex} " +
-                    $"for {tradeDate.ToString(TradeDateFormat)}.");
+                    $"for {tradeDate.ToString(PowerTradeGatewayDefaults.TradeDateFormat)}.");
             }
 
             var periodSnapshots = new PowerPeriodSnapshot[periods.Length];
@@ -90,11 +148,19 @@ public class AxpoPowerTradeGateway : IPowerTradeGateway
             snapshots.Add(new PowerTradeSnapshot(trade.Date, periodSnapshots));
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         return snapshots;
     }
 
     private static InvalidOperationException CreateProviderException(DateTime tradeDate, Exception exception) =>
-        new($"Power service failed to retrieve trades for {tradeDate.ToString(TradeDateFormat)}.", exception);
+        new($"Power service failed to retrieve trades for {tradeDate.ToString(PowerTradeGatewayDefaults.TradeDateFormat)}.", exception);
+
+    private void LogProviderFailure(DateTime tradeDate, int attempt, Exception exception) =>
+        _logger.LogError(
+            exception,
+            "Power service failed to retrieve trades for {TradeDate} after {AttemptCount} attempts.",
+            tradeDate,
+            attempt);
 
     private InvalidDataException CreateInvalidDataException(DateTime tradeDate, string message)
     {

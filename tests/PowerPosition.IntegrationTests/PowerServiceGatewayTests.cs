@@ -1,8 +1,10 @@
 using System.Reflection;
 using Axpo;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using PowerPosition.Infrastructure;
 using PowerPosition.Infrastructure.PowerService;
 using Xunit;
 
@@ -17,7 +19,8 @@ public class PowerServiceGatewayTests
         var trade = PowerTrade.Create(tradeDate, 24);
         Array.Reverse(trade.Periods);
         var service = new StubPowerService(_ => Task.FromResult<IEnumerable<PowerTrade>>([trade]));
-        var gateway = CreateGateway(service);
+        using var serviceProvider = CreateServiceProvider(service);
+        var gateway = serviceProvider.GetRequiredService<AxpoPowerTradeGateway>();
 
         var result = await gateway.GetTradesAsync(tradeDate, CancellationToken.None);
 
@@ -35,7 +38,8 @@ public class PowerServiceGatewayTests
         var tradeDate = new DateTime(2015, 4, 1);
         var service = new StubPowerService(_ => Task.FromResult<IEnumerable<PowerTrade>>(null!));
         var logger = Substitute.For<ILogger<AxpoPowerTradeGateway>>();
-        var gateway = new AxpoPowerTradeGateway(service, logger);
+        using var serviceProvider = CreateServiceProvider(service, logger);
+        var gateway = serviceProvider.GetRequiredService<AxpoPowerTradeGateway>();
 
         var exception = await Assert.ThrowsAsync<InvalidDataException>(() =>
             gateway.GetTradesAsync(tradeDate, CancellationToken.None));
@@ -49,7 +53,8 @@ public class PowerServiceGatewayTests
         var tradeDate = new DateTime(2015, 4, 1);
         var service = new StubPowerService(_ => Task.FromResult<IEnumerable<PowerTrade>>([null!]));
         var logger = Substitute.For<ILogger<AxpoPowerTradeGateway>>();
-        var gateway = new AxpoPowerTradeGateway(service, logger);
+        using var serviceProvider = CreateServiceProvider(service, logger);
+        var gateway = serviceProvider.GetRequiredService<AxpoPowerTradeGateway>();
 
         var exception = await Assert.ThrowsAsync<InvalidDataException>(() =>
             gateway.GetTradesAsync(tradeDate, CancellationToken.None));
@@ -67,7 +72,8 @@ public class PowerServiceGatewayTests
         periodsField.SetValue(trade, null);
         var service = new StubPowerService(_ => Task.FromResult<IEnumerable<PowerTrade>>([trade]));
         var logger = Substitute.For<ILogger<AxpoPowerTradeGateway>>();
-        var gateway = new AxpoPowerTradeGateway(service, logger);
+        using var serviceProvider = CreateServiceProvider(service, logger);
+        var gateway = serviceProvider.GetRequiredService<AxpoPowerTradeGateway>();
 
         var exception = await Assert.ThrowsAsync<InvalidDataException>(() =>
             gateway.GetTradesAsync(tradeDate, CancellationToken.None));
@@ -81,7 +87,8 @@ public class PowerServiceGatewayTests
         var tradeDate = new DateTime(2015, 4, 1);
         var providerException = new InvalidOperationException("provider failure");
         var service = new StubPowerService(_ => Task.FromException<IEnumerable<PowerTrade>>(providerException));
-        var gateway = CreateGateway(service);
+        using var serviceProvider = CreateServiceProvider(service);
+        var gateway = serviceProvider.GetRequiredService<AxpoPowerTradeGateway>();
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             gateway.GetTradesAsync(tradeDate, CancellationToken.None));
@@ -96,7 +103,8 @@ public class PowerServiceGatewayTests
         using var cancellationSource = new CancellationTokenSource();
         cancellationSource.Cancel();
         var service = new StubPowerService(_ => Task.FromResult<IEnumerable<PowerTrade>>([]));
-        var gateway = CreateGateway(service);
+        using var serviceProvider = CreateServiceProvider(service);
+        var gateway = serviceProvider.GetRequiredService<AxpoPowerTradeGateway>();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             gateway.GetTradesAsync(new DateTime(2015, 4, 1), cancellationSource.Token));
@@ -104,8 +112,19 @@ public class PowerServiceGatewayTests
         Assert.Empty(service.RequestedDates);
     }
 
-    private static AxpoPowerTradeGateway CreateGateway(IPowerService service) =>
-        new(service, NullLogger<AxpoPowerTradeGateway>.Instance);
+    private static ServiceProvider CreateServiceProvider(
+        IPowerService service,
+        ILogger<AxpoPowerTradeGateway>? logger = null)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<TimeProvider>(TimeProvider.System);
+        services.AddPowerPositionInfrastructure();
+        services.AddSingleton(service);
+        services.AddSingleton<ILogger<AxpoPowerTradeGateway>>(
+            logger ?? NullLogger<AxpoPowerTradeGateway>.Instance);
+        return services.BuildServiceProvider();
+    }
 
     private static void AssertInvalidDataWasLogged(
         ILogger<AxpoPowerTradeGateway> logger,
