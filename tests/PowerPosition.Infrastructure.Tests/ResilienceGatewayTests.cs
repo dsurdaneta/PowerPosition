@@ -8,7 +8,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
-using Polly.Timeout;
+using Paramore.Fences.Timeout;
 using PowerPosition.Application.Ports;
 using PowerPosition.Infrastructure;
 using PowerPosition.Infrastructure.PowerService;

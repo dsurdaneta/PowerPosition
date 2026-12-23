@@ -1,8 +1,8 @@
 using Axpo;
 using Microsoft.Extensions.Logging;
-using Polly;
-using Polly.Registry;
-using Polly.Timeout;
+using Paramore.Fences;
+using Paramore.Fences.Registry;
+using Paramore.Fences.Timeout;
 using PowerPosition.Application.Ports;
 using PowerPosition.Domain.Models;
 
