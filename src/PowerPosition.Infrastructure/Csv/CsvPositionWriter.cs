@@ -1,8 +1,10 @@
 using System.Globalization;
+using System.Diagnostics;
 using System.Text;
 using CsvHelper;
 using CsvHelper.Configuration;
 using Microsoft.Extensions.Configuration;
+using PowerPosition.Application.Observability;
 using PowerPosition.Application.Ports;
 using PowerPosition.Domain.Models;
 
@@ -27,14 +29,16 @@ public class CsvPositionWriter : ICsvPositionWriter
     private const string VolumeFormat = "R";
 
     private readonly int _bufferSize;
+    private readonly TimeProvider _timeProvider;
 
-    public CsvPositionWriter(IConfiguration? configuration = null)
+    public CsvPositionWriter(IConfiguration? configuration = null, TimeProvider? timeProvider = null)
     {
         var configuredBufferSize = configuration?[BufferSizeSettingName];
         _bufferSize = configuredBufferSize is null
             ? DefaultBufferSize
             : int.Parse(configuredBufferSize, NumberStyles.Integer, CultureInfo.InvariantCulture);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(_bufferSize);
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     public async Task<string> WriteAsync(
@@ -42,66 +46,91 @@ public class CsvPositionWriter : ICsvPositionWriter
         string outputFolder,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(extract);
-        ArgumentException.ThrowIfNullOrWhiteSpace(outputFolder);
-        cancellationToken.ThrowIfCancellationRequested();
+        var startedAt = _timeProvider.GetTimestamp();
+        using var activity = PowerPositionTelemetry.ActivitySource.StartActivity(
+            PowerPositionTelemetry.CsvWriteActivityName,
+            ActivityKind.Internal);
 
-        var positions = GetOrderedPositions(extract.Positions);
-        var timestamp = extract.ExtractTime.ToString(TimestampFormat, CultureInfo.InvariantCulture);
-        var fileName = $"{OutputFileNamePrefix}{timestamp}{CsvFileExtension}";
-        var outputPath = Path.Combine(outputFolder, fileName);
-
-        using var output = new StringWriter(CultureInfo.InvariantCulture);
-        using (var csv = new CsvWriter(
-            output,
-            new CsvConfiguration(CultureInfo.InvariantCulture) { NewLine = CsvNewLine }))
-        {
-            csv.WriteField(LocalTimeHeader);
-            csv.WriteField(VolumeHeader);
-            csv.NextRecord();
-
-            foreach (var position in positions)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                csv.WriteField(position.LocalTime);
-                csv.WriteField(position.Volume.ToString(VolumeFormat, CultureInfo.InvariantCulture));
-                csv.NextRecord();
-            }
-        }
-
-        var contents = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(output.ToString());
-
-        Directory.CreateDirectory(outputFolder);
-
-        var temporaryPath = Path.Combine(
-            outputFolder,
-            $"{TemporaryFileNameDelimiter}{fileName}{TemporaryFileNameDelimiter}" +
-            $"{Guid.NewGuid().ToString(CompactGuidFormat)}" +
-            TemporaryFileExtension);
         try
         {
-            await using (var fileStream = new FileStream(
-                temporaryPath,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None,
-                bufferSize: _bufferSize,
-                useAsync: true))
+            ArgumentNullException.ThrowIfNull(extract);
+            ArgumentException.ThrowIfNullOrWhiteSpace(outputFolder);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var positions = GetOrderedPositions(extract.Positions);
+            activity?.SetTag(PowerPositionTelemetry.PositionCountTag, positions.Length);
+            var timestamp = extract.ExtractTime.ToString(TimestampFormat, CultureInfo.InvariantCulture);
+            var fileName = $"{OutputFileNamePrefix}{timestamp}{CsvFileExtension}";
+            var outputPath = Path.Combine(outputFolder, fileName);
+
+            using var output = new StringWriter(CultureInfo.InvariantCulture);
+            using (var csv = new CsvWriter(
+                output,
+                new CsvConfiguration(CultureInfo.InvariantCulture) { NewLine = CsvNewLine }))
             {
-                await fileStream.WriteAsync(contents, cancellationToken);
-                await fileStream.FlushAsync(cancellationToken);
+                csv.WriteField(LocalTimeHeader);
+                csv.WriteField(VolumeHeader);
+                csv.NextRecord();
+
+                foreach (var position in positions)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    csv.WriteField(position.LocalTime);
+                    csv.WriteField(position.Volume.ToString(VolumeFormat, CultureInfo.InvariantCulture));
+                    csv.NextRecord();
+                }
             }
 
-            cancellationToken.ThrowIfCancellationRequested();
-            File.Move(temporaryPath, outputPath, overwrite: true);
-            return outputPath;
+            var contents = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(output.ToString());
+
+            Directory.CreateDirectory(outputFolder);
+
+            var temporaryPath = Path.Combine(
+                outputFolder,
+                $"{TemporaryFileNameDelimiter}{fileName}{TemporaryFileNameDelimiter}" +
+                $"{Guid.NewGuid().ToString(CompactGuidFormat)}" +
+                TemporaryFileExtension);
+            try
+            {
+                await using (var fileStream = new FileStream(
+                    temporaryPath,
+                    FileMode.CreateNew,
+                    FileAccess.Write,
+                    FileShare.None,
+                    bufferSize: _bufferSize,
+                    useAsync: true))
+                {
+                    await fileStream.WriteAsync(contents, cancellationToken);
+                    await fileStream.FlushAsync(cancellationToken);
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                File.Move(temporaryPath, outputPath, overwrite: true);
+                PowerPositionTelemetry.CsvRows.Add(positions.Length);
+                return outputPath;
+            }
+            finally
+            {
+                if (File.Exists(temporaryPath))
+                {
+                    File.Delete(temporaryPath);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            activity?.SetTag(PowerPositionTelemetry.FailureKindTag, PowerPositionTelemetry.CancelledFailureKind);
+            throw;
+        }
+        catch (Exception exception)
+        {
+            PowerPositionTelemetry.RecordOperationFailure(activity, exception);
+            throw;
         }
         finally
         {
-            if (File.Exists(temporaryPath))
-            {
-                File.Delete(temporaryPath);
-            }
+            PowerPositionTelemetry.CsvWriteDuration.Record(
+                _timeProvider.GetElapsedTime(startedAt).TotalMilliseconds);
         }
     }
 

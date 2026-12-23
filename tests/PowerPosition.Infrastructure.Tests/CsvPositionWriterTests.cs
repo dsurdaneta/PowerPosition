@@ -1,11 +1,15 @@
 using System.Globalization;
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Configuration;
+using PowerPosition.Application.Observability;
 using PowerPosition.Domain.Models;
 using PowerPosition.Infrastructure.Csv;
 using Xunit;
 
 namespace PowerPosition.Infrastructure.Tests;
 
+[Collection("PowerPositionObservability")]
 public class CsvPositionWriterTests : IDisposable
 {
     private readonly string _outputFolder = Path.Combine(Path.GetTempPath(), $"PowerPosition-{Guid.NewGuid():N}");
@@ -42,6 +46,47 @@ public class CsvPositionWriterTests : IDisposable
         await new CsvPositionWriter().WriteAsync(CreateExtract(CreatePositions()), _outputFolder, CancellationToken.None);
 
         Assert.Equal(CreateExpectedLines(), await File.ReadAllLinesAsync(path));
+    }
+
+    [Fact]
+    public async Task WriteAsync_RecordsOutputActivityRowsAndDuration()
+    {
+        var activities = new List<Activity>();
+        var measurements = new List<(string Name, double Value)>();
+        using var activityListener = CreateActivityListener(activities);
+        using var meterListener = CreateMeterListener(measurements);
+
+        await new CsvPositionWriter().WriteAsync(
+            CreateExtract(CreatePositions()),
+            _outputFolder,
+            CancellationToken.None);
+
+        var writeActivity = Assert.Single(activities, activity =>
+            activity.OperationName == PowerPositionTelemetry.CsvWriteActivityName);
+        Assert.Equal(24, writeActivity.GetTagItem(PowerPositionTelemetry.PositionCountTag));
+        Assert.Equal(ActivityStatusCode.Unset, writeActivity.Status);
+        Assert.Contains(measurements, measurement =>
+            measurement.Name == "power_position.csv.rows" && measurement.Value == 24);
+        Assert.Contains(measurements, measurement =>
+            measurement.Name == "power_position.csv.write.duration");
+    }
+
+    [Fact]
+    public async Task WriteAsync_InvalidPositionCountMarksActivityAsError()
+    {
+        var activities = new List<Activity>();
+        using var activityListener = CreateActivityListener(activities);
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            new CsvPositionWriter().WriteAsync(
+                CreateExtract(CreatePositions().Take(23).ToArray()),
+                _outputFolder,
+                CancellationToken.None));
+
+        var writeActivity = Assert.Single(activities, activity =>
+            activity.OperationName == PowerPositionTelemetry.CsvWriteActivityName);
+        Assert.Equal(ActivityStatusCode.Error, writeActivity.Status);
+        Assert.Equal("ArgumentException", writeActivity.GetTagItem(PowerPositionTelemetry.ExceptionTypeTag));
     }
 
     [Fact]
@@ -94,6 +139,10 @@ public class CsvPositionWriterTests : IDisposable
     [Fact]
     public async Task HonorsCancellationBeforeCreatingOutputFolderAsync()
     {
+        var activities = new List<Activity>();
+        var measurements = new List<(string Name, double Value)>();
+        using var activityListener = CreateActivityListener(activities);
+        using var meterListener = CreateMeterListener(measurements);
         using var cancellationSource = new CancellationTokenSource();
         cancellationSource.Cancel();
 
@@ -104,6 +153,12 @@ public class CsvPositionWriterTests : IDisposable
                 cancellationSource.Token));
 
         Assert.False(Directory.Exists(_outputFolder));
+        var writeActivity = Assert.Single(activities, activity =>
+            activity.OperationName == PowerPositionTelemetry.CsvWriteActivityName);
+        Assert.Equal(ActivityStatusCode.Unset, writeActivity.Status);
+        Assert.Equal(PowerPositionTelemetry.CancelledFailureKind,
+            writeActivity.GetTagItem(PowerPositionTelemetry.FailureKindTag));
+        Assert.DoesNotContain(measurements, measurement => measurement.Name == "power_position.csv.rows");
     }
 
     public void Dispose()
@@ -138,4 +193,36 @@ public class CsvPositionWriterTests : IDisposable
 
     private static string GetLocalTime(int period) =>
         period == 1 ? "23:00" : $"{period - 2:00}:00";
+
+    private static ActivityListener CreateActivityListener(List<Activity> activities)
+    {
+        var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == PowerPositionTelemetry.InstrumentationName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStarted = activities.Add
+        };
+        ActivitySource.AddActivityListener(listener);
+        return listener;
+    }
+
+    private static MeterListener CreateMeterListener(List<(string Name, double Value)> measurements)
+    {
+        var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, currentListener) =>
+            {
+                if (instrument.Meter.Name == PowerPositionTelemetry.InstrumentationName)
+                {
+                    currentListener.EnableMeasurementEvents(instrument);
+                }
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, value, _, _) =>
+            measurements.Add((instrument.Name, value)));
+        listener.SetMeasurementEventCallback<double>((instrument, value, _, _) =>
+            measurements.Add((instrument.Name, value)));
+        listener.Start();
+        return listener;
+    }
 }

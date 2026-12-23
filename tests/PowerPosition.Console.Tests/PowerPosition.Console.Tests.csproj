@@ -24,4 +24,11 @@
     <ProjectReference Include="..\..\src\PowerPosition.Console\PowerPosition.Console.csproj" />
     <ProjectReference Include="..\..\src\PowerPosition.Application\PowerPosition.Application.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="PowerService">
+      <HintPath>..\..\netstandard2.0\PowerService.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
 </Project>

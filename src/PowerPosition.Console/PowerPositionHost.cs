@@ -1,7 +1,13 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using OpenTelemetry.Logs;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Resources;
+using OpenTelemetry.Trace;
 using PowerPosition.Application.Handlers;
+using PowerPosition.Application.Observability;
 using PowerPosition.ConsoleApp.Configuration;
 using PowerPosition.ConsoleApp.Scheduling;
 using PowerPosition.Domain.Aggregation;
@@ -13,6 +19,9 @@ public static class PowerPositionHost
 {
     private const string OutputFolderSwitch = "--output";
     private const string IntervalMinutesSwitch = "--interval";
+    private const string OtlpEndpointConfigurationKey = "OTEL_EXPORTER_OTLP_ENDPOINT";
+    private const string OtelServiceNameConfigurationKey = "OTEL_SERVICE_NAME";
+    private const string DefaultServiceName = "power-position";
 
     public static IHost CreateHost(string[] args)
     {
@@ -29,6 +38,41 @@ public static class PowerPositionHost
                 [OutputFolderSwitch] = $"{PowerPositionOptions.SectionName}:{nameof(PowerPositionOptions.OutputFolder)}",
                 [IntervalMinutesSwitch] = $"{PowerPositionOptions.SectionName}:{nameof(PowerPositionOptions.IntervalMinutes)}"
             });
+
+        var otlpEndpointConfigured = !string.IsNullOrWhiteSpace(
+            builder.Configuration[OtlpEndpointConfigurationKey]);
+        var serviceName = builder.Configuration[OtelServiceNameConfigurationKey] ?? DefaultServiceName;
+
+        builder.Services.AddOpenTelemetry()
+            .ConfigureResource(resource => resource.AddService(serviceName))
+            .WithTracing(tracing =>
+            {
+                tracing.AddSource(PowerPositionTelemetry.InstrumentationName);
+                tracing.AddConsoleExporter();
+                if (otlpEndpointConfigured)
+                {
+                    tracing.AddOtlpExporter();
+                }
+            })
+            .WithMetrics(metrics =>
+            {
+                metrics.AddMeter(PowerPositionTelemetry.InstrumentationName);
+                metrics.AddConsoleExporter();
+                if (otlpEndpointConfigured)
+                {
+                    metrics.AddOtlpExporter();
+                }
+            });
+
+        builder.Logging.AddOpenTelemetry(logging =>
+        {
+            logging.IncludeScopes = true;
+            logging.AddConsoleExporter();
+            if (otlpEndpointConfigured)
+            {
+                logging.AddOtlpExporter();
+            }
+        });
 
         builder.Services
             .AddOptions<PowerPositionOptions>()

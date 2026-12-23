@@ -1,6 +1,8 @@
+using System.Reflection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using PowerPosition.Application.Observability;
 using PowerPosition.Application.Handlers;
 using PowerPosition.ConsoleApp.Configuration;
 
@@ -8,6 +10,9 @@ namespace PowerPosition.ConsoleApp.Scheduling;
 
 public class PowerPositionWorker : BackgroundService
 {
+    private const string LondonTimeZoneId = "Europe/London";
+    private const string ProviderImplementationName = "Axpo.PowerService";
+    private const string UnknownApplicationVersion = "unknown";
     private readonly ExtractPowerPositionHandler _extractPowerPositionHandler;
     private readonly PowerPositionOptions _options;
     private readonly TimeProvider _timeProvider;
@@ -33,7 +38,18 @@ public class PowerPositionWorker : BackgroundService
     {
         try
         {
-            await ExecuteExtractAsync(stoppingToken).ConfigureAwait(false);
+            var applicationVersion = Assembly.GetEntryAssembly()?.GetName().Version?.ToString()
+                                     ?? UnknownApplicationVersion;
+            var londonTimeZone = TimeZoneInfo.FindSystemTimeZoneById(LondonTimeZoneId);
+            _logger.LogInformation(
+                "ApplicationStarted {ApplicationVersion} {TimeZoneId} {IntervalMinutes} {OutputFolder} {ProviderImplementation}",
+                applicationVersion,
+                londonTimeZone.Id,
+                _options.IntervalMinutes,
+                _options.OutputFolder,
+                ProviderImplementationName);
+
+            await ExecuteExtractAsync(stoppingToken, PowerPositionTelemetry.StartupTrigger).ConfigureAwait(false);
 
             using var timer = new PeriodicTimer(
                 TimeSpan.FromMinutes(_options.IntervalMinutes),
@@ -41,7 +57,7 @@ public class PowerPositionWorker : BackgroundService
 
             while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
             {
-                await ExecuteExtractAsync(stoppingToken).ConfigureAwait(false);
+                await ExecuteExtractAsync(stoppingToken, PowerPositionTelemetry.TimerTrigger).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -49,33 +65,15 @@ public class PowerPositionWorker : BackgroundService
         }
     }
 
-    private async Task ExecuteExtractAsync(CancellationToken cancellationToken)
+    private async Task ExecuteExtractAsync(CancellationToken cancellationToken, string trigger)
     {
         var startedAt = _timeProvider.GetTimestamp();
-        _logger.LogInformation("Power position extraction attempt started.");
 
         try
         {
-            var result = await _extractPowerPositionHandler
-                .ExecuteAsync(_options.OutputFolder, cancellationToken)
+            await _extractPowerPositionHandler
+                .ExecuteAsync(_options.OutputFolder, cancellationToken, trigger)
                 .ConfigureAwait(false);
-            var duration = _timeProvider.GetElapsedTime(startedAt);
-
-            if (result.IsSuccess)
-            {
-                _logger.LogInformation(
-                    "Power position extraction completed in {DurationMilliseconds} ms at {OutputPath}.",
-                    duration.TotalMilliseconds,
-                    result.Value?.OutputPath);
-                return;
-            }
-
-            var failure = result.Error;
-            _logger.LogError(
-                failure?.Exception,
-                "Power position extraction failed in {DurationMilliseconds} ms with {FailureKind}.",
-                duration.TotalMilliseconds,
-                failure?.FailureKind);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -86,7 +84,8 @@ public class PowerPositionWorker : BackgroundService
             var duration = _timeProvider.GetElapsedTime(startedAt);
             _logger.LogError(
                 exception,
-                "Power position extraction failed unexpectedly in {DurationMilliseconds} ms.",
+                "ExtractWorkerFailed {Trigger} {DurationMs}",
+                trigger,
                 duration.TotalMilliseconds);
         }
     }
