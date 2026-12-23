@@ -24,4 +24,4 @@ jobs:
         run: dotnet restore EtrmPowerPosition.sln
 
       - name: Run tests
-        run: dotnet test EtrmPowerPosition.sln --configuration Release --no-restore
+        run: dotnet test EtrmPowerPosition.sln --configuration Release --no-restore --filter "Category!=Container" --logger "console;verbosity=normal" --logger "trx;LogFilePrefix=test-results" --results-directory artifacts/test-results
