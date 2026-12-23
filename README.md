@@ -1,4 +1,10 @@
 # Coding Challenge Requirements
+
+## Implementation documentation
+
+- [Container image usage](docs/container-support.md) - build and run with Docker or Podman
+- [Container smoke test](docs/container-testing.md) - configure and run the container integration test
+
 ## Overview
 The power traders require an intra-day report to give them their day ahead power position. The report should output the aggregated volume per hour to a CSV file based upon a configurable schedule.
 
