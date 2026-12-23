@@ -14,4 +14,8 @@
     <ProjectReference Include="..\PowerPosition.Application\PowerPosition.Application.csproj" />
     <ProjectReference Include="..\PowerPosition.Infrastructure\PowerPosition.Infrastructure.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>
