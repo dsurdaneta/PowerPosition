@@ -10,10 +10,11 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
-using Paramore.Fences.Timeout;
 using PowerPosition.Application.Observability;
+using Paramore.Fences.Timeout;
 using PowerPosition.Application.Ports;
 using PowerPosition.Infrastructure;
+using PowerPosition.Infrastructure.Observability;
 using PowerPosition.Infrastructure.PowerService;
 using Xunit;
 
@@ -130,9 +131,11 @@ public class ResilienceGatewayTests
         Assert.Same(providerException, exception.InnerException);
         Assert.Equal(1, callCount);
         var providerActivity = Assert.Single(activities, activity =>
-            activity.OperationName == PowerPositionTelemetry.ProviderActivityName);
+            activity.OperationName == InfrastructureTelemetryConstants.ProviderActivityName);
         Assert.Equal(ActivityStatusCode.Error, providerActivity.Status);
-        Assert.Equal("InvalidOperationException", providerActivity.GetTagItem(PowerPositionTelemetry.ExceptionTypeTag));
+        Assert.Equal(
+            "InvalidOperationException",
+            providerActivity.GetTagItem(TelemetryCommon.ExceptionTypeTag));
     }
 
     [Fact]
@@ -211,8 +214,8 @@ public class ResilienceGatewayTests
             message => message.Contains(SensitiveTradeVolume.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal));
 
         var providerActivity = Assert.Single(activities, activity =>
-            activity.OperationName == PowerPositionTelemetry.ProviderActivityName);
-        Assert.Equal(tradeDate, providerActivity.GetTagItem(PowerPositionTelemetry.TradeDateTag));
+            activity.OperationName == InfrastructureTelemetryConstants.ProviderActivityName);
+        Assert.Equal(tradeDate, providerActivity.GetTagItem(TelemetryCommon.TradeDateTag));
         Assert.DoesNotContain(
             providerActivity.Tags,
             tag => Equals(tag.Value, SensitiveTradeVolume) ||
@@ -291,7 +294,7 @@ public class ResilienceGatewayTests
     {
         var listener = new ActivityListener
         {
-            ShouldListenTo = source => source.Name == PowerPositionTelemetry.InstrumentationName,
+            ShouldListenTo = source => source.Name == TelemetryCommon.InstrumentationName,
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
             ActivityStarted = activities.Add
         };
@@ -306,7 +309,7 @@ public class ResilienceGatewayTests
         {
             InstrumentPublished = (instrument, currentListener) =>
             {
-                if (instrument.Meter.Name == PowerPositionTelemetry.InstrumentationName)
+                if (instrument.Meter.Name == TelemetryCommon.InstrumentationName)
                 {
                     currentListener.EnableMeasurementEvents(instrument);
                 }

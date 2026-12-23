@@ -19,6 +19,7 @@ using PowerPosition.ConsoleApp.Scheduling;
 using PowerPosition.Domain.Aggregation;
 using PowerPosition.Domain.Models;
 using PowerPosition.Infrastructure;
+using PowerPosition.Infrastructure.Observability;
 using Xunit;
 
 namespace PowerPosition.Console.Tests;
@@ -53,34 +54,34 @@ public class ObservabilityTests
             .Returns(Task.FromResult(OutputPath));
         var handler = CreateHandler(gateway, aggregator, writer, logger);
 
-        var result = await handler.ExecuteAsync("output", CancellationToken.None, PowerPositionTelemetry.TimerTrigger);
+        var result = await handler.ExecuteAsync("output", CancellationToken.None, ApplicationTelemetryConstants.TimerTrigger);
 
         Assert.True(result.IsSuccess);
         var extractId = result.Value!.ExtractId;
-        var extractActivity = Assert.Single(activities, item => item.OperationName == PowerPositionTelemetry.ExtractActivityName);
-        var aggregationActivity = Assert.Single(activities, item => item.OperationName == PowerPositionTelemetry.AggregateActivityName);
+        var extractActivity = Assert.Single(activities, item => item.OperationName == ApplicationTelemetryConstants.ExtractActivityName);
+        var aggregationActivity = Assert.Single(activities, item => item.OperationName == ApplicationTelemetryConstants.AggregateActivityName);
         Assert.Equal(extractActivity.SpanId, aggregationActivity.ParentSpanId);
-        Assert.Equal(extractId, extractActivity.GetTagItem(PowerPositionTelemetry.ExtractIdTag));
-        Assert.Equal(PowerPositionTelemetry.TimerTrigger, extractActivity.GetTagItem(PowerPositionTelemetry.TriggerTag));
-        Assert.Equal(TradeDate, extractActivity.GetTagItem(PowerPositionTelemetry.TradeDateTag));
+        Assert.Equal(extractId, extractActivity.GetTagItem(ApplicationTelemetryConstants.ExtractIdTag));
+        Assert.Equal(ApplicationTelemetryConstants.TimerTrigger, extractActivity.GetTagItem(ApplicationTelemetryConstants.TriggerTag));
+        Assert.Equal(TradeDate, extractActivity.GetTagItem(TelemetryCommon.TradeDateTag));
 
         var startFields = GetLogEventFields(logger, "ExtractStarted");
         var successFields = GetLogEventFields(logger, "ExtractSucceeded");
-        Assert.Equal(extractId, startFields[PowerPositionTelemetry.ExtractIdTag]);
-        Assert.Equal(PowerPositionTelemetry.TimerTrigger, startFields[PowerPositionTelemetry.TriggerTag]);
-        Assert.Equal(extractId, successFields[PowerPositionTelemetry.ExtractIdTag]);
-        Assert.Equal(TradeDate, successFields[PowerPositionTelemetry.TradeDateTag]);
-        Assert.Equal(PowerPositionTelemetry.TimerTrigger, successFields[PowerPositionTelemetry.TriggerTag]);
+        Assert.Equal(extractId, startFields[ApplicationTelemetryConstants.ExtractIdTag]);
+        Assert.Equal(ApplicationTelemetryConstants.TimerTrigger, startFields[ApplicationTelemetryConstants.TriggerTag]);
+        Assert.Equal(extractId, successFields[ApplicationTelemetryConstants.ExtractIdTag]);
+        Assert.Equal(TradeDate, successFields[TelemetryCommon.TradeDateTag]);
+        Assert.Equal(ApplicationTelemetryConstants.TimerTrigger, successFields[ApplicationTelemetryConstants.TriggerTag]);
         Assert.Equal(OutputPath, successFields["OutputPath"]);
         Assert.Equal(positions.Length, successFields["PositionCount"]);
         logger.Received(1).BeginScope(
             Arg.Is<Dictionary<string, object?>>(scope =>
-                Equals(scope[PowerPositionTelemetry.ExtractIdTag], extractId)));
+                Equals(scope[ApplicationTelemetryConstants.ExtractIdTag], extractId)));
 
         var completedMeasurement = Assert.Single(measurements, item =>
             item.Name == "power_position.extracts.completed");
         Assert.Equal(1, completedMeasurement.Value);
-        Assert.Equal(PowerPositionTelemetry.TimerTrigger, completedMeasurement.Tags["trigger"]);
+        Assert.Equal(ApplicationTelemetryConstants.TimerTrigger, completedMeasurement.Tags["trigger"]);
         Assert.DoesNotContain(completedMeasurement.Tags.Keys, key => key is "ExtractId" or "OutputPath");
         Assert.DoesNotContain(
             logger.ReceivedCalls()
@@ -92,6 +93,8 @@ public class ObservabilityTests
     [Fact]
     public async Task ExecuteAsync_ProductionPipelineNestsInfrastructureSpansUnderOneExtract()
     {
+        Assert.Equal(TelemetryCommon.InstrumentationName, TelemetryCommon.ActivitySource.Name);
+        Assert.Equal(TelemetryCommon.InstrumentationName, TelemetryCommon.Meter.Name);
         var activities = new List<Activity>();
         var measurements = new List<(string Name, double Value, Dictionary<string, object?> Tags)>();
         using var activityListener = CreateActivityListener(activities);
@@ -124,15 +127,15 @@ public class ObservabilityTests
 
             Assert.True(result.IsSuccess);
             var extractActivity = Assert.Single(activities, item =>
-                item.OperationName == PowerPositionTelemetry.ExtractActivityName);
+                item.OperationName == ApplicationTelemetryConstants.ExtractActivityName);
             var cacheActivity = Assert.Single(activities, item =>
-                item.OperationName == PowerPositionTelemetry.CacheLookupActivityName);
+                item.OperationName == InfrastructureTelemetryConstants.CacheLookupActivityName);
             var providerActivity = Assert.Single(activities, item =>
-                item.OperationName == PowerPositionTelemetry.ProviderActivityName);
+                item.OperationName == InfrastructureTelemetryConstants.ProviderActivityName);
             var aggregationActivity = Assert.Single(activities, item =>
-                item.OperationName == PowerPositionTelemetry.AggregateActivityName);
+                item.OperationName == ApplicationTelemetryConstants.AggregateActivityName);
             var csvActivity = Assert.Single(activities, item =>
-                item.OperationName == PowerPositionTelemetry.CsvWriteActivityName);
+                item.OperationName == InfrastructureTelemetryConstants.CsvWriteActivityName);
             Assert.Equal(extractActivity.SpanId, cacheActivity.ParentSpanId);
             Assert.Equal(cacheActivity.SpanId, providerActivity.ParentSpanId);
             Assert.Equal(extractActivity.SpanId, aggregationActivity.ParentSpanId);
@@ -146,7 +149,7 @@ public class ObservabilityTests
                 item.Name == "power_position.cache.misses" && item.Value == 1);
             var extractDurationMeasurement = Assert.Single(measurements, item =>
                 item.Name == "power_position.extract.duration");
-            Assert.Equal(PowerPositionTelemetry.StartupTrigger, extractDurationMeasurement.Tags["trigger"]);
+            Assert.Equal(ApplicationTelemetryConstants.StartupTrigger, extractDurationMeasurement.Tags["trigger"]);
             Assert.DoesNotContain(
                 extractDurationMeasurement.Tags.Keys,
                 key => key is "ExtractId" or "OutputPath");
@@ -180,21 +183,21 @@ public class ObservabilityTests
             Substitute.For<ICsvPositionWriter>(),
             logger);
 
-        var result = await handler.ExecuteAsync("output", CancellationToken.None, PowerPositionTelemetry.TimerTrigger);
+        var result = await handler.ExecuteAsync("output", CancellationToken.None, ApplicationTelemetryConstants.TimerTrigger);
 
         Assert.True(result.IsFailure);
-        var extractActivity = Assert.Single(activities, item => item.OperationName == PowerPositionTelemetry.ExtractActivityName);
+        var extractActivity = Assert.Single(activities, item => item.OperationName == ApplicationTelemetryConstants.ExtractActivityName);
         Assert.Equal(ActivityStatusCode.Error, extractActivity.Status);
-        Assert.Equal("InvalidOperationException", extractActivity.GetTagItem(PowerPositionTelemetry.ExceptionTypeTag));
-        Assert.Equal(PowerPositionTelemetry.ProviderFailureKind, extractActivity.GetTagItem(PowerPositionTelemetry.FailureKindTag));
+        Assert.Equal("InvalidOperationException", extractActivity.GetTagItem(TelemetryCommon.ExceptionTypeTag));
+        Assert.Equal(TelemetryCommon.ProviderFailureKind, extractActivity.GetTagItem(TelemetryCommon.FailureKindTag));
         var failedMeasurement = Assert.Single(measurements, item =>
             item.Name == "power_position.extracts.failed");
         Assert.Equal(1, failedMeasurement.Value);
-        Assert.Equal(PowerPositionTelemetry.TimerTrigger, failedMeasurement.Tags["trigger"]);
-        Assert.Equal(PowerPositionTelemetry.ProviderFailureKind, failedMeasurement.Tags[PowerPositionTelemetry.FailureKindTag]);
+        Assert.Equal(ApplicationTelemetryConstants.TimerTrigger, failedMeasurement.Tags["trigger"]);
+        Assert.Equal(TelemetryCommon.ProviderFailureKind, failedMeasurement.Tags[TelemetryCommon.FailureKindTag]);
         var failedFields = GetLogEventFields(logger, "ExtractFailed");
-        Assert.Equal(result.Error!.ExtractId, failedFields[PowerPositionTelemetry.ExtractIdTag]);
-        Assert.Equal(PowerPositionTelemetry.TimerTrigger, failedFields[PowerPositionTelemetry.TriggerTag]);
+        Assert.Equal(result.Error!.ExtractId, failedFields[ApplicationTelemetryConstants.ExtractIdTag]);
+        Assert.Equal(ApplicationTelemetryConstants.TimerTrigger, failedFields[ApplicationTelemetryConstants.TriggerTag]);
     }
 
     [Fact]
@@ -216,14 +219,14 @@ public class ObservabilityTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             handler.ExecuteAsync("output", cancellationSource.Token));
 
-        var extractActivity = Assert.Single(activities, item => item.OperationName == PowerPositionTelemetry.ExtractActivityName);
+        var extractActivity = Assert.Single(activities, item => item.OperationName == ApplicationTelemetryConstants.ExtractActivityName);
         Assert.Equal(ActivityStatusCode.Unset, extractActivity.Status);
-        Assert.Equal(PowerPositionTelemetry.CancelledFailureKind, extractActivity.GetTagItem(PowerPositionTelemetry.FailureKindTag));
+        Assert.Equal(TelemetryCommon.CancelledFailureKind, extractActivity.GetTagItem(TelemetryCommon.FailureKindTag));
         Assert.Contains(measurements, item =>
             item.Name == "power_position.extracts.failed" &&
-            Equals(item.Tags[PowerPositionTelemetry.FailureKindTag], PowerPositionTelemetry.CancelledFailureKind));
+            Equals(item.Tags[TelemetryCommon.FailureKindTag], TelemetryCommon.CancelledFailureKind));
         var cancelledFields = GetLogEventFields(logger, "ExtractCancelled");
-        Assert.Equal(PowerPositionTelemetry.StartupTrigger, cancelledFields[PowerPositionTelemetry.TriggerTag]);
+        Assert.Equal(ApplicationTelemetryConstants.StartupTrigger, cancelledFields[ApplicationTelemetryConstants.TriggerTag]);
         Assert.DoesNotContain(
             logger.ReceivedCalls()
                 .Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
@@ -273,8 +276,8 @@ public class ObservabilityTests
         Assert.Equal("Axpo.PowerService", startupFields["ProviderImplementation"]);
         Assert.False(string.IsNullOrWhiteSpace(startupFields["ApplicationVersion"]?.ToString()));
         Assert.Equal(
-            PowerPositionTelemetry.StartupTrigger,
-            GetLogEventFields(extractLogger, "ExtractStarted")[PowerPositionTelemetry.TriggerTag]);
+            ApplicationTelemetryConstants.StartupTrigger,
+            GetLogEventFields(extractLogger, "ExtractStarted")[ApplicationTelemetryConstants.TriggerTag]);
     }
 
     private static ExtractPowerPositionHandler CreateHandler(
@@ -299,7 +302,7 @@ public class ObservabilityTests
     {
         var listener = new ActivityListener
         {
-            ShouldListenTo = source => source.Name == PowerPositionTelemetry.InstrumentationName,
+            ShouldListenTo = source => source.Name == TelemetryCommon.InstrumentationName,
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
             ActivityStarted = activities.Add
         };
@@ -314,7 +317,7 @@ public class ObservabilityTests
         {
             InstrumentPublished = (instrument, currentListener) =>
             {
-                if (instrument.Meter.Name == PowerPositionTelemetry.InstrumentationName)
+                if (instrument.Meter.Name == TelemetryCommon.InstrumentationName)
                 {
                     currentListener.EnableMeasurementEvents(instrument);
                 }

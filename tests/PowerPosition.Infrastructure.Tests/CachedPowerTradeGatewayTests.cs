@@ -8,6 +8,7 @@ using NSubstitute;
 using PowerPosition.Application.Observability;
 using PowerPosition.Application.Ports;
 using PowerPosition.Domain.Models;
+using PowerPosition.Infrastructure.Observability;
 using PowerPosition.Infrastructure.PowerService;
 using Xunit;
 
@@ -59,11 +60,11 @@ public class CachedPowerTradeGatewayTests
         await gateway.GetTradesAsync(tradeDate, CancellationToken.None);
 
         Assert.Equal(2, activities.Count(activity =>
-            activity.OperationName == PowerPositionTelemetry.CacheLookupActivityName));
-        Assert.Equal(PowerPositionTelemetry.CacheMissValue,
-            activities[0].GetTagItem(PowerPositionTelemetry.CacheResultTag));
-        Assert.Equal(PowerPositionTelemetry.CacheHitValue,
-            activities[1].GetTagItem(PowerPositionTelemetry.CacheResultTag));
+            activity.OperationName == InfrastructureTelemetryConstants.CacheLookupActivityName));
+        Assert.Equal(InfrastructureTelemetryConstants.CacheMissValue,
+            activities[0].GetTagItem(InfrastructureTelemetryConstants.CacheResultTag));
+        Assert.Equal(InfrastructureTelemetryConstants.CacheHitValue,
+            activities[1].GetTagItem(InfrastructureTelemetryConstants.CacheResultTag));
         Assert.Contains(measurements, measurement =>
             measurement.Name == "power_position.cache.misses" && measurement.Value == 1);
         Assert.Contains(measurements, measurement =>
@@ -99,9 +100,11 @@ public class CachedPowerTradeGatewayTests
             gateway.GetTradesAsync(new DateTime(2025, 1, 14), CancellationToken.None));
 
         var cacheActivity = Assert.Single(activities, activity =>
-            activity.OperationName == PowerPositionTelemetry.CacheLookupActivityName);
+            activity.OperationName == InfrastructureTelemetryConstants.CacheLookupActivityName);
         Assert.Equal(ActivityStatusCode.Error, cacheActivity.Status);
-        Assert.Equal("InvalidOperationException", cacheActivity.GetTagItem(PowerPositionTelemetry.ExceptionTypeTag));
+        Assert.Equal(
+            "InvalidOperationException",
+            cacheActivity.GetTagItem(TelemetryCommon.ExceptionTypeTag));
     }
 
     [Fact]
@@ -294,7 +297,7 @@ public class CachedPowerTradeGatewayTests
     {
         var listener = new ActivityListener
         {
-            ShouldListenTo = source => source.Name == PowerPositionTelemetry.InstrumentationName,
+            ShouldListenTo = source => source.Name == TelemetryCommon.InstrumentationName,
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
             ActivityStarted = activities.Add
         };
@@ -308,7 +311,7 @@ public class CachedPowerTradeGatewayTests
         {
             InstrumentPublished = (instrument, currentListener) =>
             {
-                if (instrument.Meter.Name == PowerPositionTelemetry.InstrumentationName)
+                if (instrument.Meter.Name == TelemetryCommon.InstrumentationName)
                 {
                     currentListener.EnableMeasurementEvents(instrument);
                 }

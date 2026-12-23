@@ -47,7 +47,7 @@ public static class PowerPositionHost
             .ConfigureResource(resource => resource.AddService(serviceName))
             .WithTracing(tracing =>
             {
-                tracing.AddSource(PowerPositionTelemetry.InstrumentationName);
+                tracing.AddSource(TelemetryCommon.InstrumentationName);
                 tracing.AddConsoleExporter();
                 if (otlpEndpointConfigured)
                 {
@@ -56,7 +56,7 @@ public static class PowerPositionHost
             })
             .WithMetrics(metrics =>
             {
-                metrics.AddMeter(PowerPositionTelemetry.InstrumentationName);
+                metrics.AddMeter(TelemetryCommon.InstrumentationName);
                 metrics.AddConsoleExporter();
                 if (otlpEndpointConfigured)
                 {

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Text;
 using CsvHelper;
 using CsvHelper.Configuration;
@@ -7,6 +8,7 @@ using Microsoft.Extensions.Configuration;
 using PowerPosition.Application.Observability;
 using PowerPosition.Application.Ports;
 using PowerPosition.Domain.Models;
+using PowerPosition.Infrastructure.Observability;
 
 namespace PowerPosition.Infrastructure.Csv;
 
@@ -27,6 +29,10 @@ public class CsvPositionWriter : ICsvPositionWriter
     private const string LocalTimeHeader = "Local Time";
     private const string VolumeHeader = "Volume";
     private const string VolumeFormat = "R";
+    internal static readonly Counter<long> CsvRows =
+        TelemetryCommon.Meter.CreateCounter<long>(InfrastructureTelemetryConstants.CsvRowsInstrumentName);
+    internal static readonly Histogram<double> CsvWriteDuration =
+        TelemetryCommon.Meter.CreateHistogram<double>(InfrastructureTelemetryConstants.CsvWriteDurationInstrumentName);
 
     private readonly int _bufferSize;
     private readonly TimeProvider _timeProvider;
@@ -47,8 +53,8 @@ public class CsvPositionWriter : ICsvPositionWriter
         CancellationToken cancellationToken)
     {
         var startedAt = _timeProvider.GetTimestamp();
-        using var activity = PowerPositionTelemetry.ActivitySource.StartActivity(
-            PowerPositionTelemetry.CsvWriteActivityName,
+        using var activity = TelemetryCommon.ActivitySource.StartActivity(
+            InfrastructureTelemetryConstants.CsvWriteActivityName,
             ActivityKind.Internal);
 
         try
@@ -58,7 +64,7 @@ public class CsvPositionWriter : ICsvPositionWriter
             cancellationToken.ThrowIfCancellationRequested();
 
             var positions = GetOrderedPositions(extract.Positions);
-            activity?.SetTag(PowerPositionTelemetry.PositionCountTag, positions.Length);
+            activity?.SetTag(InfrastructureTelemetryConstants.PositionCountTag, positions.Length);
             var timestamp = extract.ExtractTime.ToString(TimestampFormat, CultureInfo.InvariantCulture);
             var fileName = $"{OutputFileNamePrefix}{timestamp}{CsvFileExtension}";
             var outputPath = Path.Combine(outputFolder, fileName);
@@ -106,7 +112,7 @@ public class CsvPositionWriter : ICsvPositionWriter
 
                 cancellationToken.ThrowIfCancellationRequested();
                 File.Move(temporaryPath, outputPath, overwrite: true);
-                PowerPositionTelemetry.CsvRows.Add(positions.Length);
+                CsvRows.Add(positions.Length);
                 return outputPath;
             }
             finally
@@ -119,17 +125,19 @@ public class CsvPositionWriter : ICsvPositionWriter
         }
         catch (OperationCanceledException)
         {
-            activity?.SetTag(PowerPositionTelemetry.FailureKindTag, PowerPositionTelemetry.CancelledFailureKind);
+            activity?.SetTag(
+                TelemetryCommon.FailureKindTag,
+                TelemetryCommon.CancelledFailureKind);
             throw;
         }
         catch (Exception exception)
         {
-            PowerPositionTelemetry.RecordOperationFailure(activity, exception);
+            TelemetryCommon.RecordOperationFailure(activity, exception);
             throw;
         }
         finally
         {
-            PowerPositionTelemetry.CsvWriteDuration.Record(
+            CsvWriteDuration.Record(
                 _timeProvider.GetElapsedTime(startedAt).TotalMilliseconds);
         }
     }

@@ -1,5 +1,6 @@
 using Axpo;
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Logging;
 using Paramore.Fences;
 using Paramore.Fences.Registry;
@@ -7,11 +8,16 @@ using Paramore.Fences.Timeout;
 using PowerPosition.Application.Observability;
 using PowerPosition.Application.Ports;
 using PowerPosition.Domain.Models;
+using PowerPosition.Infrastructure.Observability;
 
 namespace PowerPosition.Infrastructure.PowerService;
 
 public class AxpoPowerTradeGateway : IPowerTradeGateway
 {
+    internal static readonly Histogram<double> ProviderDuration =
+        TelemetryCommon.Meter.CreateHistogram<double>(InfrastructureTelemetryConstants.ProviderDurationInstrumentName);
+    internal static readonly Counter<long> ProviderCalls =
+        TelemetryCommon.Meter.CreateCounter<long>(InfrastructureTelemetryConstants.ProviderCallsInstrumentName);
     private readonly IPowerService _powerService;
     private readonly ILogger<AxpoPowerTradeGateway> _logger;
     private readonly ResiliencePipeline _resiliencePipeline;
@@ -40,10 +46,10 @@ public class AxpoPowerTradeGateway : IPowerTradeGateway
         cancellationToken.ThrowIfCancellationRequested();
 
         var startedAt = _timeProvider.GetTimestamp();
-        using var activity = PowerPositionTelemetry.ActivitySource.StartActivity(
-            PowerPositionTelemetry.ProviderActivityName,
+        using var activity = TelemetryCommon.ActivitySource.StartActivity(
+            InfrastructureTelemetryConstants.ProviderActivityName,
             ActivityKind.Client);
-        activity?.SetTag(PowerPositionTelemetry.TradeDateTag, tradeDate);
+        activity?.SetTag(TelemetryCommon.TradeDateTag, tradeDate);
         var attempt = 0;
         try
         {
@@ -66,7 +72,7 @@ public class AxpoPowerTradeGateway : IPowerTradeGateway
                             attempt,
                             tradeDate);
 
-                        PowerPositionTelemetry.ProviderCalls.Add(1);
+                        ProviderCalls.Add(1);
                         try
                         {
                             return await GetTradesForAttemptAsync(tradeDate, attemptCancellationToken)
@@ -74,7 +80,7 @@ public class AxpoPowerTradeGateway : IPowerTradeGateway
                         }
                         finally
                         {
-                            PowerPositionTelemetry.ProviderDuration.Record(
+                            ProviderDuration.Record(
                                 _timeProvider.GetElapsedTime(attemptStartedAt).TotalMilliseconds);
                         }
                     },
@@ -82,7 +88,7 @@ public class AxpoPowerTradeGateway : IPowerTradeGateway
                 .ConfigureAwait(false);
 
             var durationMilliseconds = _timeProvider.GetElapsedTime(startedAt).TotalMilliseconds;
-            activity?.SetTag(PowerPositionTelemetry.TradeCountTag, trades.Count);
+            activity?.SetTag(InfrastructureTelemetryConstants.TradeCountTag, trades.Count);
             activity?.SetStatus(ActivityStatusCode.Ok);
             _logger.LogInformation(
                 "ProviderSucceeded {TradeDate} {TradeCount} {DurationMs}",
@@ -93,7 +99,9 @@ public class AxpoPowerTradeGateway : IPowerTradeGateway
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            activity?.SetTag(PowerPositionTelemetry.FailureKindTag, PowerPositionTelemetry.CancelledFailureKind);
+            activity?.SetTag(
+                TelemetryCommon.FailureKindTag,
+                TelemetryCommon.CancelledFailureKind);
             throw;
         }
         catch (TimeoutRejectedException exception)
@@ -102,19 +110,21 @@ public class AxpoPowerTradeGateway : IPowerTradeGateway
                 $"Power service timed out retrieving trades for {tradeDate.ToString(PowerTradeGatewayDefaults.TradeDateFormat)}.",
                 exception);
             LogProviderFailure(tradeDate, attempt, timeoutException);
-            activity?.SetTag(PowerPositionTelemetry.FailureKindTag, PowerPositionTelemetry.ProviderFailureKind);
-            PowerPositionTelemetry.RecordOperationFailure(activity, timeoutException);
+            activity?.SetTag(
+                TelemetryCommon.FailureKindTag,
+                TelemetryCommon.ProviderFailureKind);
+            TelemetryCommon.RecordOperationFailure(activity, timeoutException);
             throw timeoutException;
         }
         catch (Exception exception)
         {
             LogProviderFailure(tradeDate, attempt, exception);
             activity?.SetTag(
-                PowerPositionTelemetry.FailureKindTag,
+                TelemetryCommon.FailureKindTag,
                 exception is InvalidDataException
-                    ? PowerPositionTelemetry.DataFailureKind
-                    : PowerPositionTelemetry.ProviderFailureKind);
-            PowerPositionTelemetry.RecordOperationFailure(activity, exception);
+                    ? TelemetryCommon.DataFailureKind
+                    : TelemetryCommon.ProviderFailureKind);
+            TelemetryCommon.RecordOperationFailure(activity, exception);
             throw;
         }
     }

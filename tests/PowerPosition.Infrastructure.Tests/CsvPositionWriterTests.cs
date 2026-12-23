@@ -5,6 +5,7 @@ using Microsoft.Extensions.Configuration;
 using PowerPosition.Application.Observability;
 using PowerPosition.Domain.Models;
 using PowerPosition.Infrastructure.Csv;
+using PowerPosition.Infrastructure.Observability;
 using Xunit;
 
 namespace PowerPosition.Infrastructure.Tests;
@@ -62,8 +63,8 @@ public class CsvPositionWriterTests : IDisposable
             CancellationToken.None);
 
         var writeActivity = Assert.Single(activities, activity =>
-            activity.OperationName == PowerPositionTelemetry.CsvWriteActivityName);
-        Assert.Equal(24, writeActivity.GetTagItem(PowerPositionTelemetry.PositionCountTag));
+            activity.OperationName == InfrastructureTelemetryConstants.CsvWriteActivityName);
+        Assert.Equal(24, writeActivity.GetTagItem(InfrastructureTelemetryConstants.PositionCountTag));
         Assert.Equal(ActivityStatusCode.Unset, writeActivity.Status);
         Assert.Contains(measurements, measurement =>
             measurement.Name == "power_position.csv.rows" && measurement.Value == 24);
@@ -84,9 +85,11 @@ public class CsvPositionWriterTests : IDisposable
                 CancellationToken.None));
 
         var writeActivity = Assert.Single(activities, activity =>
-            activity.OperationName == PowerPositionTelemetry.CsvWriteActivityName);
+            activity.OperationName == InfrastructureTelemetryConstants.CsvWriteActivityName);
         Assert.Equal(ActivityStatusCode.Error, writeActivity.Status);
-        Assert.Equal("ArgumentException", writeActivity.GetTagItem(PowerPositionTelemetry.ExceptionTypeTag));
+        Assert.Equal(
+            "ArgumentException",
+            writeActivity.GetTagItem(TelemetryCommon.ExceptionTypeTag));
     }
 
     [Fact]
@@ -154,10 +157,11 @@ public class CsvPositionWriterTests : IDisposable
 
         Assert.False(Directory.Exists(_outputFolder));
         var writeActivity = Assert.Single(activities, activity =>
-            activity.OperationName == PowerPositionTelemetry.CsvWriteActivityName);
+            activity.OperationName == InfrastructureTelemetryConstants.CsvWriteActivityName);
         Assert.Equal(ActivityStatusCode.Unset, writeActivity.Status);
-        Assert.Equal(PowerPositionTelemetry.CancelledFailureKind,
-            writeActivity.GetTagItem(PowerPositionTelemetry.FailureKindTag));
+        Assert.Equal(
+            TelemetryCommon.CancelledFailureKind,
+            writeActivity.GetTagItem(TelemetryCommon.FailureKindTag));
         Assert.DoesNotContain(measurements, measurement => measurement.Name == "power_position.csv.rows");
     }
 
@@ -198,7 +202,7 @@ public class CsvPositionWriterTests : IDisposable
     {
         var listener = new ActivityListener
         {
-            ShouldListenTo = source => source.Name == PowerPositionTelemetry.InstrumentationName,
+            ShouldListenTo = source => source.Name == TelemetryCommon.InstrumentationName,
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
             ActivityStarted = activities.Add
         };
@@ -212,7 +216,7 @@ public class CsvPositionWriterTests : IDisposable
         {
             InstrumentPublished = (instrument, currentListener) =>
             {
-                if (instrument.Meter.Name == PowerPositionTelemetry.InstrumentationName)
+                if (instrument.Meter.Name == TelemetryCommon.InstrumentationName)
                 {
                     currentListener.EnableMeasurementEvents(instrument);
                 }

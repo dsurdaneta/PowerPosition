@@ -49,7 +49,7 @@ public class PowerPositionWorker : BackgroundService
                 _options.OutputFolder,
                 ProviderImplementationName);
 
-            await ExecuteExtractAsync(stoppingToken, PowerPositionTelemetry.StartupTrigger).ConfigureAwait(false);
+            await ExecuteExtractAsync(stoppingToken, ApplicationTelemetryConstants.StartupTrigger).ConfigureAwait(false);
 
             using var timer = new PeriodicTimer(
                 TimeSpan.FromMinutes(_options.IntervalMinutes),
@@ -57,7 +57,7 @@ public class PowerPositionWorker : BackgroundService
 
             while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
             {
-                await ExecuteExtractAsync(stoppingToken, PowerPositionTelemetry.TimerTrigger).ConfigureAwait(false);
+                await ExecuteExtractAsync(stoppingToken, ApplicationTelemetryConstants.TimerTrigger).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

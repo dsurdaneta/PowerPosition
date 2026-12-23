@@ -1,10 +1,12 @@
 using System.Globalization;
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using PowerPosition.Application.Observability;
 using PowerPosition.Application.Ports;
 using PowerPosition.Domain.Models;
+using PowerPosition.Infrastructure.Observability;
 
 namespace PowerPosition.Infrastructure.PowerService;
 
@@ -12,6 +14,10 @@ public class CachedPowerTradeGateway : IPowerTradeGateway
 {
     private static readonly TimeZoneInfo LondonTimeZone =
         TimeZoneInfo.FindSystemTimeZoneById(PowerTradeGatewayDefaults.LondonTimeZoneId);
+    internal static readonly Counter<long> CacheHits =
+        TelemetryCommon.Meter.CreateCounter<long>(InfrastructureTelemetryConstants.CacheHitsInstrumentName);
+    internal static readonly Counter<long> CacheMisses =
+        TelemetryCommon.Meter.CreateCounter<long>(InfrastructureTelemetryConstants.CacheMissesInstrumentName);
 
     private readonly IPowerTradeGateway _innerGateway;
     private readonly IMemoryCache _memoryCache;
@@ -38,10 +44,10 @@ public class CachedPowerTradeGateway : IPowerTradeGateway
         DateTime tradeDate,
         CancellationToken cancellationToken)
     {
-        using var activity = PowerPositionTelemetry.ActivitySource.StartActivity(
-            PowerPositionTelemetry.CacheLookupActivityName,
+        using var activity = TelemetryCommon.ActivitySource.StartActivity(
+            InfrastructureTelemetryConstants.CacheLookupActivityName,
             ActivityKind.Internal);
-        activity?.SetTag(PowerPositionTelemetry.TradeDateTag, tradeDate.Date);
+        activity?.SetTag(TelemetryCommon.TradeDateTag, tradeDate.Date);
 
         try
         {
@@ -51,7 +57,9 @@ public class CachedPowerTradeGateway : IPowerTradeGateway
             var londonDate = GetLondonDate(currentUtcTime);
             if (tradeDate.Date >= londonDate)
             {
-                activity?.SetTag(PowerPositionTelemetry.CacheResultTag, PowerPositionTelemetry.CacheBypassValue);
+                activity?.SetTag(
+                    InfrastructureTelemetryConstants.CacheResultTag,
+                    InfrastructureTelemetryConstants.CacheBypassValue);
                 _logger.LogInformation("CacheBypass {TradeDate}", tradeDate.Date);
                 return await _innerGateway.GetTradesAsync(tradeDate, cancellationToken).ConfigureAwait(false);
             }
@@ -60,14 +68,18 @@ public class CachedPowerTradeGateway : IPowerTradeGateway
             if (_memoryCache.TryGetValue(cacheKey, out IReadOnlyCollection<PowerTradeSnapshot>? cachedTrades) &&
                 cachedTrades is not null)
             {
-                activity?.SetTag(PowerPositionTelemetry.CacheResultTag, PowerPositionTelemetry.CacheHitValue);
-                PowerPositionTelemetry.CacheHits.Add(1);
+                activity?.SetTag(
+                    InfrastructureTelemetryConstants.CacheResultTag,
+                    InfrastructureTelemetryConstants.CacheHitValue);
+                CacheHits.Add(1);
                 _logger.LogInformation("CacheLookup {TradeDate} {Hit}", tradeDate.Date, true);
                 return cachedTrades;
             }
 
-            activity?.SetTag(PowerPositionTelemetry.CacheResultTag, PowerPositionTelemetry.CacheMissValue);
-            PowerPositionTelemetry.CacheMisses.Add(1);
+            activity?.SetTag(
+                InfrastructureTelemetryConstants.CacheResultTag,
+                InfrastructureTelemetryConstants.CacheMissValue);
+            CacheMisses.Add(1);
             _logger.LogInformation("CacheLookup {TradeDate} {Hit}", tradeDate.Date, false);
             var trades = await _innerGateway.GetTradesAsync(tradeDate, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
@@ -105,12 +117,14 @@ public class CachedPowerTradeGateway : IPowerTradeGateway
         }
         catch (OperationCanceledException)
         {
-            activity?.SetTag(PowerPositionTelemetry.FailureKindTag, PowerPositionTelemetry.CancelledFailureKind);
+            activity?.SetTag(
+                TelemetryCommon.FailureKindTag,
+                TelemetryCommon.CancelledFailureKind);
             throw;
         }
         catch (Exception exception)
         {
-            PowerPositionTelemetry.RecordOperationFailure(activity, exception);
+            TelemetryCommon.RecordOperationFailure(activity, exception);
             throw;
         }
     }
