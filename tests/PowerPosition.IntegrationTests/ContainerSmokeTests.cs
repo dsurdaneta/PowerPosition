@@ -7,6 +7,7 @@ using Xunit;
 
 namespace PowerPosition.IntegrationTests;
 
+[Trait("Category", "Container")]
 public class ContainerSmokeTests
 {
     private const string OutputFolder = "/app/output";
