@@ -1,14 +1,20 @@
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
+using PowerPosition.Application.Observability;
 using PowerPosition.Application.Ports;
 using PowerPosition.Domain.Models;
+using PowerPosition.Infrastructure.Observability;
 using PowerPosition.Infrastructure.PowerService;
 using Xunit;
 
 namespace PowerPosition.Infrastructure.Tests;
 
+[Collection("PowerPositionObservability")]
 public class CachedPowerTradeGatewayTests
 {
     private static readonly IReadOnlyCollection<PowerTradeSnapshot> NoTrades =
@@ -32,6 +38,73 @@ public class CachedPowerTradeGatewayTests
         Assert.Same(firstResult, secondResult);
         Assert.Equal("power-trades:2025-01-14", Assert.Single(memoryCache.StoredEntries).Key);
         _ = innerGateway.Received(1).GetTradesAsync(tradeDate, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task GetTradesAsync_HistoricalLookupRecordsCacheActivitiesAndMeasurements()
+    {
+        var timeProvider = CreateTimeProvider(2025, 1, 15, 12);
+        var memoryCache = new TrackingMemoryCache(timeProvider);
+        var innerGateway = Substitute.For<IPowerTradeGateway>();
+        innerGateway.GetTradesAsync(Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(NoTrades));
+        var logger = Substitute.For<ILogger<CachedPowerTradeGateway>>();
+        var gateway = CreateGateway(innerGateway, memoryCache, timeProvider, logger);
+        var activities = new List<Activity>();
+        var measurements = new List<(string Name, long Value)>();
+        using var activityListener = CreateActivityListener(activities);
+        using var meterListener = CreateMeterListener(measurements);
+        var tradeDate = new DateTime(2025, 1, 14);
+
+        await gateway.GetTradesAsync(tradeDate, CancellationToken.None);
+        await gateway.GetTradesAsync(tradeDate, CancellationToken.None);
+
+        Assert.Equal(2, activities.Count(activity =>
+            activity.OperationName == InfrastructureTelemetryConstants.CacheLookupActivityName));
+        Assert.Equal(InfrastructureTelemetryConstants.CacheMissValue,
+            activities[0].GetTagItem(InfrastructureTelemetryConstants.CacheResultTag));
+        Assert.Equal(InfrastructureTelemetryConstants.CacheHitValue,
+            activities[1].GetTagItem(InfrastructureTelemetryConstants.CacheResultTag));
+        Assert.Contains(measurements, measurement =>
+            measurement.Name == "power_position.cache.misses" && measurement.Value == 1);
+        Assert.Contains(measurements, measurement =>
+            measurement.Name == "power_position.cache.hits" && measurement.Value == 1);
+        var cacheEvents = logger.ReceivedCalls()
+            .Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
+            .Select(call => call.GetArguments()[2])
+            .OfType<IReadOnlyList<KeyValuePair<string, object?>>>()
+            .Where(state => state.Any(property =>
+                property.Key == "{OriginalFormat}" &&
+                Equals(property.Value, "CacheLookup {TradeDate} {Hit}")))
+            .Select(state => state.ToDictionary(property => property.Key, property => property.Value))
+            .ToArray();
+        Assert.Equal(2, cacheEvents.Length);
+        Assert.Equal(tradeDate, cacheEvents[0]["TradeDate"]);
+        Assert.Equal(false, cacheEvents[0]["Hit"]);
+        Assert.Equal(true, cacheEvents[1]["Hit"]);
+    }
+
+    [Fact]
+    public async Task GetTradesAsync_InnerFailureMarksCacheActivityAsError()
+    {
+        var timeProvider = CreateTimeProvider(2025, 1, 15, 12);
+        var innerGateway = Substitute.For<IPowerTradeGateway>();
+        innerGateway.GetTradesAsync(Arg.Any<DateTime>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<IReadOnlyCollection<PowerTradeSnapshot>>(
+                new InvalidOperationException("provider unavailable")));
+        var gateway = CreateGateway(innerGateway, new TrackingMemoryCache(timeProvider), timeProvider);
+        var activities = new List<Activity>();
+        using var activityListener = CreateActivityListener(activities);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            gateway.GetTradesAsync(new DateTime(2025, 1, 14), CancellationToken.None));
+
+        var cacheActivity = Assert.Single(activities, activity =>
+            activity.OperationName == InfrastructureTelemetryConstants.CacheLookupActivityName);
+        Assert.Equal(ActivityStatusCode.Error, cacheActivity.Status);
+        Assert.Equal(
+            "InvalidOperationException",
+            cacheActivity.GetTagItem(TelemetryCommon.ExceptionTypeTag));
     }
 
     [Fact]
@@ -212,12 +285,43 @@ public class CachedPowerTradeGatewayTests
     private static CachedPowerTradeGateway CreateGateway(
         IPowerTradeGateway innerGateway,
         IMemoryCache memoryCache,
-        TimeProvider timeProvider) =>
+        TimeProvider timeProvider,
+        ILogger<CachedPowerTradeGateway>? logger = null) =>
         new(
             innerGateway,
             memoryCache,
             timeProvider,
-            NullLogger<CachedPowerTradeGateway>.Instance);
+            logger ?? NullLogger<CachedPowerTradeGateway>.Instance);
+
+    private static ActivityListener CreateActivityListener(List<Activity> activities)
+    {
+        var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == TelemetryCommon.InstrumentationName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStarted = activities.Add
+        };
+        ActivitySource.AddActivityListener(listener);
+        return listener;
+    }
+
+    private static MeterListener CreateMeterListener(List<(string Name, long Value)> measurements)
+    {
+        var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, currentListener) =>
+            {
+                if (instrument.Meter.Name == TelemetryCommon.InstrumentationName)
+                {
+                    currentListener.EnableMeasurementEvents(instrument);
+                }
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, value, _, _) =>
+            measurements.Add((instrument.Name, value)));
+        listener.Start();
+        return listener;
+    }
 
     private static FakeTimeProvider CreateTimeProvider(int year, int month, int day, int hour) =>
         new(new DateTimeOffset(year, month, day, hour, 0, 0, TimeSpan.Zero));

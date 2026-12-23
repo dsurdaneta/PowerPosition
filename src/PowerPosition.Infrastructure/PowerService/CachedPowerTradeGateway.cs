@@ -1,8 +1,12 @@
 using System.Globalization;
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
+using PowerPosition.Application.Observability;
 using PowerPosition.Application.Ports;
 using PowerPosition.Domain.Models;
+using PowerPosition.Infrastructure.Observability;
 
 namespace PowerPosition.Infrastructure.PowerService;
 
@@ -10,6 +14,10 @@ public class CachedPowerTradeGateway : IPowerTradeGateway
 {
     private static readonly TimeZoneInfo LondonTimeZone =
         TimeZoneInfo.FindSystemTimeZoneById(PowerTradeGatewayDefaults.LondonTimeZoneId);
+    internal static readonly Counter<long> CacheHits =
+        TelemetryCommon.Meter.CreateCounter<long>(InfrastructureTelemetryConstants.CacheHitsInstrumentName);
+    internal static readonly Counter<long> CacheMisses =
+        TelemetryCommon.Meter.CreateCounter<long>(InfrastructureTelemetryConstants.CacheMissesInstrumentName);
 
     private readonly IPowerTradeGateway _innerGateway;
     private readonly IMemoryCache _memoryCache;
@@ -36,60 +44,89 @@ public class CachedPowerTradeGateway : IPowerTradeGateway
         DateTime tradeDate,
         CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
+        using var activity = TelemetryCommon.ActivitySource.StartActivity(
+            InfrastructureTelemetryConstants.CacheLookupActivityName,
+            ActivityKind.Internal);
+        activity?.SetTag(TelemetryCommon.TradeDateTag, tradeDate.Date);
 
-        var currentUtcTime = _timeProvider.GetUtcNow();
-        var londonDate = GetLondonDate(currentUtcTime);
-        if (tradeDate.Date >= londonDate)
+        try
         {
-            _logger.LogDebug(
-                "Bypassing power-trade cache for non-historical date {TradeDate}.",
-                tradeDate.Date);
-            return await _innerGateway.GetTradesAsync(tradeDate, cancellationToken).ConfigureAwait(false);
-        }
+            cancellationToken.ThrowIfCancellationRequested();
 
-        var cacheKey = CreateCacheKey(tradeDate);
-        if (_memoryCache.TryGetValue(cacheKey, out IReadOnlyCollection<PowerTradeSnapshot>? cachedTrades) &&
-            cachedTrades is not null)
-        {
-            _logger.LogDebug("Power-trade cache hit for {TradeDate}.", tradeDate.Date);
-            return cachedTrades;
-        }
-
-        _logger.LogDebug("Power-trade cache miss for {TradeDate}.", tradeDate.Date);
-        var trades = await _innerGateway.GetTradesAsync(tradeDate, cancellationToken).ConfigureAwait(false);
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (trades is null)
-        {
-            throw new InvalidDataException(
-                $"Power-trade gateway returned null data for {tradeDate.ToString(PowerTradeGatewayDefaults.TradeDateFormat, CultureInfo.InvariantCulture)}.");
-        }
-
-        var completedUtcTime = _timeProvider.GetUtcNow();
-        var completedLondonDate = GetLondonDate(completedUtcTime);
-        if (tradeDate.Date >= completedLondonDate)
-        {
-            return trades;
-        }
-
-        var absoluteExpiration = GetNextLondonMidnight(completedUtcTime);
-        if (absoluteExpiration <= completedUtcTime)
-        {
-            return trades;
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-        _memoryCache.Set(
-            cacheKey,
-            trades,
-            new MemoryCacheEntryOptions
+            var currentUtcTime = _timeProvider.GetUtcNow();
+            var londonDate = GetLondonDate(currentUtcTime);
+            if (tradeDate.Date >= londonDate)
             {
-                AbsoluteExpiration = absoluteExpiration,
-                Size = PowerTradeGatewayDefaults.CacheEntrySize
-            });
+                activity?.SetTag(
+                    InfrastructureTelemetryConstants.CacheResultTag,
+                    InfrastructureTelemetryConstants.CacheBypassValue);
+                _logger.LogInformation("CacheBypass {TradeDate}", tradeDate.Date);
+                return await _innerGateway.GetTradesAsync(tradeDate, cancellationToken).ConfigureAwait(false);
+            }
 
-        return trades;
+            var cacheKey = CreateCacheKey(tradeDate);
+            if (_memoryCache.TryGetValue(cacheKey, out IReadOnlyCollection<PowerTradeSnapshot>? cachedTrades) &&
+                cachedTrades is not null)
+            {
+                activity?.SetTag(
+                    InfrastructureTelemetryConstants.CacheResultTag,
+                    InfrastructureTelemetryConstants.CacheHitValue);
+                CacheHits.Add(1);
+                _logger.LogInformation("CacheLookup {TradeDate} {Hit}", tradeDate.Date, true);
+                return cachedTrades;
+            }
+
+            activity?.SetTag(
+                InfrastructureTelemetryConstants.CacheResultTag,
+                InfrastructureTelemetryConstants.CacheMissValue);
+            CacheMisses.Add(1);
+            _logger.LogInformation("CacheLookup {TradeDate} {Hit}", tradeDate.Date, false);
+            var trades = await _innerGateway.GetTradesAsync(tradeDate, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (trades is null)
+            {
+                throw new InvalidDataException(
+                    $"Power-trade gateway returned null data for {tradeDate.ToString(PowerTradeGatewayDefaults.TradeDateFormat, CultureInfo.InvariantCulture)}.");
+            }
+
+            var completedUtcTime = _timeProvider.GetUtcNow();
+            var completedLondonDate = GetLondonDate(completedUtcTime);
+            if (tradeDate.Date >= completedLondonDate)
+            {
+                return trades;
+            }
+
+            var absoluteExpiration = GetNextLondonMidnight(completedUtcTime);
+            if (absoluteExpiration <= completedUtcTime)
+            {
+                return trades;
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            _memoryCache.Set(
+                cacheKey,
+                trades,
+                new MemoryCacheEntryOptions
+                {
+                    AbsoluteExpiration = absoluteExpiration,
+                    Size = PowerTradeGatewayDefaults.CacheEntrySize
+                });
+
+            return trades;
+        }
+        catch (OperationCanceledException)
+        {
+            activity?.SetTag(
+                TelemetryCommon.FailureKindTag,
+                TelemetryCommon.CancelledFailureKind);
+            throw;
+        }
+        catch (Exception exception)
+        {
+            TelemetryCommon.RecordOperationFailure(activity, exception);
+            throw;
+        }
     }
 
     private static DateTime GetLondonDate(DateTimeOffset utcTime) =>

@@ -6,4 +6,5 @@ public enum ExtractFailureKind
     Provider,
     Data,
     Io,
+    Cancelled,
 }

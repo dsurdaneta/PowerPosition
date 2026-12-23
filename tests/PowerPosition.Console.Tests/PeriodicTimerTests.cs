@@ -13,6 +13,7 @@ using Xunit;
 
 namespace PowerPosition.Console.Tests;
 
+[Collection("PowerPositionObservability")]
 public class PeriodicTimerTests
 {
     private const int IntervalMinutes = 1;

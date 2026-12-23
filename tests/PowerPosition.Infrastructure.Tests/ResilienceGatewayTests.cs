@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -8,14 +10,17 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
+using PowerPosition.Application.Observability;
 using Paramore.Fences.Timeout;
 using PowerPosition.Application.Ports;
 using PowerPosition.Infrastructure;
+using PowerPosition.Infrastructure.Observability;
 using PowerPosition.Infrastructure.PowerService;
 using Xunit;
 
 namespace PowerPosition.Infrastructure.Tests;
 
+[Collection("PowerPositionObservability")]
 public class ResilienceGatewayTests
 {
     private const int MaximumRetryAttempts = 2;
@@ -29,12 +34,13 @@ public class ResilienceGatewayTests
         var timeProvider = CreateTimeProvider();
         var providerException = CreatePowerServiceException();
         var callCount = 0;
+        var logger = Substitute.For<ILogger<AxpoPowerTradeGateway>>();
         var powerService = Substitute.For<IPowerService>();
         powerService.GetTradesAsync(Arg.Any<DateTime>())
             .Returns(_ => Interlocked.Increment(ref callCount) == 1
                 ? Task.FromException<IEnumerable<PowerTrade>>(providerException)
                 : Task.FromResult<IEnumerable<PowerTrade>>([]));
-        using var serviceProvider = CreateServiceProvider(powerService, timeProvider);
+        using var serviceProvider = CreateServiceProvider(powerService, timeProvider, logger);
         var gateway = serviceProvider.GetRequiredService<AxpoPowerTradeGateway>();
 
         var result = await CompleteWithAdvancingTimeAsync(
@@ -43,6 +49,17 @@ public class ResilienceGatewayTests
 
         Assert.Empty(result);
         Assert.Equal(2, callCount);
+        var retryFields = logger.ReceivedCalls()
+            .Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
+            .Select(call => call.GetArguments()[2])
+            .OfType<IReadOnlyList<KeyValuePair<string, object?>>>()
+            .Single(state => state.Any(property =>
+                property.Key == "{OriginalFormat}" &&
+                Equals(property.Value, "ProviderRetry {Attempt} {TradeDate} {DurationMs}")))
+            .ToDictionary(property => property.Key, property => property.Value);
+        Assert.Equal(2, retryFields["Attempt"]);
+        Assert.Equal(new DateTime(2025, 1, 14), retryFields["TradeDate"]);
+        Assert.True(Convert.ToDouble(retryFields["DurationMs"], CultureInfo.InvariantCulture) >= 0);
     }
 
     [Fact]
@@ -96,6 +113,8 @@ public class ResilienceGatewayTests
         var timeProvider = CreateTimeProvider();
         var providerException = new ArgumentException("Invalid provider configuration.");
         var callCount = 0;
+        var activities = new List<Activity>();
+        using var activityListener = CreateActivityListener(activities);
         var powerService = Substitute.For<IPowerService>();
         powerService.GetTradesAsync(Arg.Any<DateTime>())
             .Returns(_ =>
@@ -111,6 +130,12 @@ public class ResilienceGatewayTests
 
         Assert.Same(providerException, exception.InnerException);
         Assert.Equal(1, callCount);
+        var providerActivity = Assert.Single(activities, activity =>
+            activity.OperationName == InfrastructureTelemetryConstants.ProviderActivityName);
+        Assert.Equal(ActivityStatusCode.Error, providerActivity.Status);
+        Assert.Equal(
+            "InvalidOperationException",
+            providerActivity.GetTagItem(TelemetryCommon.ExceptionTypeTag));
     }
 
     [Fact]
@@ -166,9 +191,13 @@ public class ResilienceGatewayTests
         var trade = PowerTrade.Create(tradeDate, 1);
         trade.Periods[0].SetVolume(SensitiveTradeVolume);
         var powerService = Substitute.For<IPowerService>();
+        var logger = Substitute.For<ILogger<AxpoPowerTradeGateway>>();
+        var activities = new List<Activity>();
+        var measurements = new List<(string Name, double Value, Dictionary<string, object?> Tags)>();
+        using var activityListener = CreateActivityListener(activities);
+        using var meterListener = CreateMeterListener(measurements);
         powerService.GetTradesAsync(Arg.Any<DateTime>())
             .Returns(Task.FromResult<IEnumerable<PowerTrade>>([trade]));
-        var logger = Substitute.For<ILogger<AxpoPowerTradeGateway>>();
         using var serviceProvider = CreateServiceProvider(powerService, timeProvider, logger);
         var gateway = serviceProvider.GetRequiredService<AxpoPowerTradeGateway>();
 
@@ -178,11 +207,23 @@ public class ResilienceGatewayTests
             .Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
             .Select(call => call.GetArguments()[2]?.ToString() ?? string.Empty)
             .ToArray();
-        Assert.Contains(messages, message => message.Contains("Power service attempt", StringComparison.Ordinal));
-        Assert.Contains(messages, message => message.Contains("Power service returned", StringComparison.Ordinal));
+        Assert.Contains(messages, message => message.Contains("ProviderAttempt", StringComparison.Ordinal));
+        Assert.Contains(messages, message => message.Contains("ProviderSucceeded", StringComparison.Ordinal));
         Assert.DoesNotContain(
             messages,
             message => message.Contains(SensitiveTradeVolume.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal));
+
+        var providerActivity = Assert.Single(activities, activity =>
+            activity.OperationName == InfrastructureTelemetryConstants.ProviderActivityName);
+        Assert.Equal(tradeDate, providerActivity.GetTagItem(TelemetryCommon.TradeDateTag));
+        Assert.DoesNotContain(
+            providerActivity.Tags,
+            tag => Equals(tag.Value, SensitiveTradeVolume) ||
+                   tag.Value?.ToString()?.Contains(SensitiveTradeVolume.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal) == true);
+        Assert.Contains(measurements, measurement =>
+            measurement.Name == "power_position.provider.calls" && measurement.Value == 1);
+        Assert.Contains(measurements, measurement =>
+            measurement.Name == "power_position.provider.duration");
     }
 
     [Fact]
@@ -247,5 +288,38 @@ public class ResilienceGatewayTests
     {
         var exceptionType = typeof(IPowerService).Assembly.GetType("Axpo.PowerServiceException", throwOnError: true);
         return (Exception)RuntimeHelpers.GetUninitializedObject(exceptionType!);
+    }
+
+    private static ActivityListener CreateActivityListener(List<Activity> activities)
+    {
+        var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == TelemetryCommon.InstrumentationName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStarted = activities.Add
+        };
+        ActivitySource.AddActivityListener(listener);
+        return listener;
+    }
+
+    private static MeterListener CreateMeterListener(
+        List<(string Name, double Value, Dictionary<string, object?> Tags)> measurements)
+    {
+        var listener = new MeterListener
+        {
+            InstrumentPublished = (instrument, currentListener) =>
+            {
+                if (instrument.Meter.Name == TelemetryCommon.InstrumentationName)
+                {
+                    currentListener.EnableMeasurementEvents(instrument);
+                }
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
+            measurements.Add((instrument.Name, value, tags.ToArray().ToDictionary(tag => tag.Key, tag => tag.Value))));
+        listener.SetMeasurementEventCallback<double>((instrument, value, tags, _) =>
+            measurements.Add((instrument.Name, value, tags.ToArray().ToDictionary(tag => tag.Key, tag => tag.Value))));
+        listener.Start();
+        return listener;
     }
 }
